@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.zip
+examples/*.mp4
+.codex-*.md
+.DS_Store

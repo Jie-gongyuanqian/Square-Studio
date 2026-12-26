@@ -20,6 +20,8 @@ import { blockColor,blockPalette } from './colors'
 import { cameraHint,cameraButtons,cameraPanel,params,type Param } from './cameraPanel'
 import { $,shell,icon,opt,btn,options,slider,lampControls } from './ui'
 import { Stage } from './stage'
+import { mountLanding } from './landing'
+import { agentActions } from './showcase'
 import { decodeShare,encodeRecipe } from './share'
 import { templates } from './prompts'
 import { fileAssets,parseAssets,fit } from './subjects'
@@ -700,6 +702,10 @@ document.addEventListener('click',e=>{
 })
 
 document.addEventListener('keydown',e=>{
+  if(landing.active()){
+    if(!e.isComposing&&landing.key(e.key))e.preventDefault()
+    return
+  }
   if(player.theater()){
     if(e.key==='Escape')player.close()
     return
@@ -886,12 +892,28 @@ $('#presets').addEventListener('wheel',e=>{if(!phone.matches&&e.deltaY){$('#pres
 mountLayout(()=>stage.resize())
 sync()
 $('#presets .current')?.scrollIntoView({block:'nearest',inline:'nearest'})
-stage.replay(s.orbit)
+const landing=mountLanding(stage,()=>{
+  player.close()
+  showSheet()
+  stage.select(-1)
+},scene=>{
+  if(scene){
+    if($('#app').classList.contains('sidebarClosed'))$('#sidebar').click()
+    showPanel('light')
+    void restoreScene(scene)
+    $('#presets .current')?.scrollIntoView({block:'nearest',inline:'nearest'})
+  }else{
+    stage.replaceSubject(custom)
+    stage.select(selected,motion,blockMode)
+  }
+})
+if(!landing.active())stage.replay(s.orbit)
 showSharedPreset(sharedName)
 if(invalidLink)toast('配方链接无效，已打开默认影棚')
 window.addEventListener('hashchange',()=>{
   $('#sharedPreset').hidden=true
   if(!location.hash.startsWith('#r='))return
+  landing.close()
   try{
     const {studio:next,presetName}=decodeShare(location.hash)
     dialog.close();selected=-1;linked=false;stage.select(-1)
@@ -939,7 +961,7 @@ for(const id of ['#modelFile','#sceneFile']){
   const input=$<HTMLInputElement>(id)
   input.onchange=()=>{load(Array.from(input.files??[]));input.value=''}
 }
-window.addEventListener('dragover',e=>{e.preventDefault();$('#drop').hidden=false})
+window.addEventListener('dragover',e=>{e.preventDefault();landing.close();$('#drop').hidden=false})
 window.addEventListener('dragleave',e=>{if(!e.relatedTarget)$('#drop').hidden=true})
 window.addEventListener('drop',e=>{e.preventDefault();$('#drop').hidden=true;load(Array.from(e.dataTransfer?.files??[]))})
 $('#export').onclick=()=>{
@@ -1255,14 +1277,14 @@ async function runCommand(payload:AgentCommand){
   notifyChange()
   return getState()
 }
+async function captureAiKit(mode:MaskMode='flat'){
+  const {canvases,prompts:[promptZh,promptEn]}=await renderKit(mode)
+  const [lightingDataUrl,depthDataUrl,maskDataUrl]=canvases.map(canvas=>canvas.toDataURL())
+  return {lightingDataUrl,depthDataUrl,maskDataUrl,promptZh,promptEn}
+}
 const api={
-  getState,command:runCommand,applyPreset:(preset:string,options?:{instant?:boolean})=>runCommand({preset,...options}),
-  getShareUrl,getSquareV1Uri:()=>uri(s),getRemoteImportJson:()=>legacy(s),
-  async captureAiKit(mode:MaskMode='flat'){
-    const {canvases,prompts:[promptZh,promptEn]}=await renderKit(mode)
-    const [lightingDataUrl,depthDataUrl,maskDataUrl]=canvases.map(canvas=>canvas.toDataURL())
-    return {lightingDataUrl,depthDataUrl,maskDataUrl,promptZh,promptEn}
-  }
+  ...agentActions(landing.close,runCommand,captureAiKit),
+  getState,getShareUrl,getSquareV1Uri:()=>uri(s),getRemoteImportJson:()=>legacy(s)
 }
 declare global {interface Window {squareStudio:typeof api}}
 stage.onsettled=notifyChange

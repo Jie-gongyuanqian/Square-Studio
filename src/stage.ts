@@ -220,7 +220,11 @@ export class Stage {
   onpick=(id:number)=>{}
   onedit=()=>{}
   onsettled=()=>{}
-  constructor(public state:Studio,private canvas:HTMLCanvasElement,private pip:HTMLElement,private layer:HTMLElement){
+  showcase?:{scene:Studio,frame:()=>{yaw:number,zoom:number,space:number,moving:boolean}}
+  get state(){return this.showcase?.scene??this.studio}
+
+  constructor(private studio:Studio,private canvas:HTMLCanvasElement,private pip:HTMLElement,private layer:HTMLElement){
+    const state=this.studio
     const r=this.render=new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'})
     r.setPixelRatio(Math.min(2,window.devicePixelRatio))
     r.shadowMap.enabled=true;r.shadowMap.type=T.PCFSoftShadowMap;r.shadowMap.autoUpdate=false
@@ -309,13 +313,15 @@ export class Stage {
     this.refresh()
   }
   resize(){
-    const b=this.canvas.parentElement!.getBoundingClientRect(),p=this.pip.getBoundingClientRect()
+    const b=this.canvas.parentElement!.getBoundingClientRect()
     const resized=this.w!==Math.round(b.width)||this.h!==Math.round(b.height)
     this.w=Math.round(b.width);this.h=Math.round(b.height)
 
     if(!this.w||!this.h)return
-    this.box={x:Math.round(p.left-b.left),y:Math.round(b.bottom-p.bottom),w:Math.round(p.width),h:Math.round(p.height)}
     if(resized)this.render.setSize(this.w,this.h,false)
+    if(this.showcase){this.invalidate();return}
+    const p=this.pip.getBoundingClientRect()
+    this.box={x:Math.round(p.left-b.left),y:Math.round(b.bottom-p.bottom),w:Math.round(p.width),h:Math.round(p.height)}
     const m=this.orbitSurface.getBoundingClientRect()
     this.mini={x:Math.round(m.left-b.left),y:Math.round(b.bottom-m.bottom),w:Math.round(m.width),h:Math.round(m.height)}
     this.overview.aspect=m.width&&m.height?m.width/m.height:this.w/this.h
@@ -479,7 +485,7 @@ export class Stage {
     this.syncBlocks()
     if(this.landing)this.overview.position.copy(this.landing).add(this.orbit.target)
     this.landing=undefined;this.intro=false;this.ambient=1
-    this.destination=geometry(this.preview())
+    this.destination=geometry(this.showcase?.scene??this.preview())
     if(animate){this.from=this.current;this.start=performance.now()}
     else {this.from=undefined;this.current=this.destination}
     this.applyFrame();this.updateHandle();this.invalidate()
@@ -653,6 +659,27 @@ export class Stage {
     this.dome.intensity=(on?.288:.36)*ambient
     if(this.scene.fog instanceof T.FogExp2)this.scene.fog.density=on?0:.045/stageSize(this.state).scale
   }
+  private drawShowcase(){
+    const {yaw,zoom,space,moving}=this.showcase!.frame()
+    const {camera,look}=this.current
+    const shot=this.shot
+    shot.position.copy(camera).sub(look).applyAxisAngle(new T.Vector3(0,1,0),yaw).add(look)
+    shot.lookAt(look)
+    // Frame the crown and chin in the space above the copy. Let the shoulders
+    // fall into the gradient. Never change the physical camera or its recipe.
+    const span=Math.max(.4*this.h/space,.345*this.h/this.w)/zoom
+    shot.fov=fov(camera.distanceTo(look),span)
+    const top=(dims.medium.base+dims.medium.height-look.y)/span+(this.w<this.h?.09:.064)
+    // The centre of David's head is a little left of the plinth.
+    shot.setViewOffset(this.w,this.h,-.022*this.h/span,(.5-top)*this.h,this.w,this.h)
+    const r=this.render
+    r.setScissorTest(false);r.setViewport(0,0,this.w,this.h)
+    this.setPhoto(true)
+    this.dome.intensity=.12
+    r.render(this.scene,shot)
+    this.shadowDirty=false
+    if(moving)this.invalidate()
+  }
   private draw(){
     if(this.from){
       const now=performance.now()
@@ -677,6 +704,7 @@ export class Stage {
       if(done){this.from=undefined;this.landing=undefined;this.intro=false;this.updateHandle();this.onsettled()}
       else this.invalidate()
     }
+    if(this.showcase){this.drawShowcase();return}
     this.orbit.update()
     const r=this.render,b=this.box
     const viewport=(box:typeof b,photo:boolean)=>{

@@ -31,7 +31,9 @@
 
 ## 一分钟上手
 
-1. **直接拖光**　默认用「主光 + 橙片轮廓」。在成片上左右滑动改变 A 主光的方位角，上下滑动调整仰角，灯距不变，灯头自动对准主体。画面下方会显示方向和角度。新手提示在首次拖光后淡出。点灯组字母可改选其他灯。
+首次打开会看到四幕实时光影。左右滑动、按方向键或点圆点切幕，点「开始布光」或按 Enter 就能编辑当前这一幕。按 Esc 保留原场景，初始场景为「主光 + 橙片轮廓」。同一标签页刷新会跳过开场，点顶栏 Logo 可重看。开启系统「减少动态效果」时可手动切幕。
+
+1. **直接拖光**　在成片上左右滑动改变 A 主光的方位角，上下滑动调整仰角，灯距不变，灯头自动对准主体。画面下方会显示方向和角度。新手提示在首次拖光后淡出。点灯组字母可改选其他灯。
 2. **调整色彩**　新手灯卡提供亮度、附件和白、暖橙、冷蓝、冰青四种选择。选白光后可调 2700–6500 K 色温。切换到专业模式可使用完整色片盘、自定义颜色和闪光灯参数。
 3. **换个方案**　在「1灯入门」「2灯轮廓」「3灯精修」「4灯大片」中选一组，每组先展示 3–4 套，其余从「更多」打开。「存为预设」把当前场景存到本机，在「我的预设」中可以套用、分享或删除。
 4. **调整构图**　在成片主画面按住 Shift 拖动，或在「相机」里选左三分、居中、右三分。构图偏移不会移动灯架。手机上用构图按钮调整留白。
@@ -101,7 +103,8 @@ const {lightingDataUrl, depthDataUrl, maskDataUrl, promptZh, promptEn} = await s
 - `state.gobos` 记录 `blinds` 和 `window`。用 `goboOffsets` 调整光路上的默认位置，单位和范围同 `boardOffsets`。`propRotations` 可读写七件道具相对默认朝向的角度，按 [俯仰、水平转向、倾斜] 传入弧度，缺省为零。
 - `applyPreset` 接受 ID、代号、中文全名或唯一片段。可传第二参数 `{instant:true}`。预设会重建灯光、构图和道具。`command` 可用 `preset` 先应用预设，再覆盖指定字段。未指定预设时仅修改所传字段，灯按组、道具按名合并。默认平滑过渡，`captureAiKit()` 等待模型加载和动画完成。
 - 完整类型见 [AgentCommand](./src/agent.ts)。`subjectYaw` 为 −90° 至 90°，`focalLength` 为 24–135 mm。灯光方位以 +Z 为 0°，默认机位画面左负右正，范围 ±180°，仰角 −20° 至 85°。`distanceScale` 相对当前基准灯距（胸像 1.50 m、全身 2.15 m、半身 1.85 m）。常亮灯用 `brightness` 0–100 和 `kelvin` 2700–6500，闪光灯用整数 `evSteps` 0–100（40 为 1/16，按型号限制）。色片接受 `cto`、`ctb`、`暖橙` 等名称或六位 HEX。启用备用灯需要同时设置 `active:true,on:true`。至少保留一个灯组，可全部关灯。
-- `modal` 取 `transfer`、`ai-ref`、`compare` 或 null。用 `snapCompare:true` 记录快照，`replayIntro:true` 重播入场。视觉自动化可用中文无障碍名称或 `data-agent-id`，例如 `group-2`、`theater`、`light-demo`、`demoPlay`、`level-pro`、`panelAddLight`、`preset-short45`、`composition-left`、`prop-frame`、`enlarge`、`json`、`transfer`、`download-mask`。
+- `#r=` 分享链接跳过开场。`command`、`applyPreset` 和 `captureAiKit` 会先退出轮播再操作原影棚。只读查询不会打断播放。视觉自动化可点 `data-agent-id="enter-studio"` 采用当前幕，点 `show-intro` 重看。
+- `modal` 取 `transfer`、`ai-ref`、`compare` 或 null。用 `snapCompare:true` 记录快照，`replayIntro:true` 重播影棚灯具入场。视觉自动化可用中文无障碍名称或 `data-agent-id`，例如 `group-2`、`theater`、`light-demo`、`demoPlay`、`level-pro`、`panelAddLight`、`preset-short45`、`composition-left`、`prop-frame`、`enlarge`、`json`、`transfer`、`download-mask`。
 - 本地 Vite 插件与备用服务器共用同源桥接。向 `POST /__agent/cmd` 发送 JSON 对象，立即收到 `{ok:true,seq}`。浏览器通过 `GET /__agent/events` 接收 SSE，执行后向 `POST /__agent/state` 回报。`GET /__agent/state` 提供最新状态、连接情况、已确认序号和错误信息。内存保留最近 100 条指令，多个本地标签页会同时收到指令，状态以最后回报为准。建议只打开一个目标影棚。服务仅允许回环访问，浏览器只在 localhost 或 127.0.0.1 检查站点响应头。普通静态站点无需桥接，仍可用全局 API 和视觉操作。
 
 ## 专业控制

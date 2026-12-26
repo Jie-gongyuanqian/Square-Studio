@@ -60,7 +60,7 @@ export function lampControls(s:Studio,l:Light){
 }
 
 export const shell=`
-<header><h1><img src="./icon.svg" alt="Square Studio"><span>Square Studio</span></h1>
+<header><h1><button id="show-intro" title="重看 Square Studio 光影开场"><img src="./icon.svg" alt=""><span>Square Studio</span></button></h1>
 <nav><div class="seg pro" id="subjects" role="group" aria-label="切换主体"></div>
 <button id="sidebar" title="收起右侧栏" aria-expanded="true" aria-controls="consolePanel">${icon("panels",19)}</button>
 <div class="seg" id="level"></div>${tool('share','分享','link')}

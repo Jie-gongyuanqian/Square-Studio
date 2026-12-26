@@ -17,6 +17,92 @@ const { encodeRecipe,decodeRecipe }=await server.ssrLoadModule('/src/share.ts')
 const { setCategory,setBrightness,leds,ratios,lit }=await server.ssrLoadModule('/src/state.ts')
 const { normalizeDepth }=await server.ssrLoadModule('/src/depth.ts')
 const { templates }=await server.ssrLoadModule('/src/prompts.ts')
+const { createShowcase,firstVisit,agentActions }=await server.ssrLoadModule('/src/showcase.ts')
+
+test('landing only opens once per session and never intercepts a shared recipe',()=>{
+  const session=new Map()
+  const storage=()=>({getItem:k=>session.get(k),setItem:(k,v)=>session.set(k,v)})
+  assert.equal(firstVisit(encodeRecipe(initial()),storage),false)
+  assert.equal(firstVisit('#r=invalid',storage),false)
+  assert.equal(session.size,0)
+  assert.equal(firstVisit('',storage),true)
+  assert.equal(firstVisit('',storage),false)
+  assert.equal(firstVisit('',()=>{throw Error('storage blocked')}),true)
+})
+
+test('showcase cycles through the four live recipes every 3.2 seconds and wraps',()=>{
+  const seen=[]
+  const reel=createShowcase((s,i,first)=>seen.push([s.presetId,i,first]),()=>{})
+  reel.open()
+  reel.tick(0,false)
+  for(let i=0;i<4;i++){
+    reel.tick(3200*i+3199,false)
+    assert.equal(seen.length,i+1)
+    reel.tick(3200*(i+1),false)
+  }
+  assert.deepEqual(seen,[['rembrandt',0,true],['blinds',1,false],['slit',2,false],
+    ['portrait-key-cto-rim',3,false],['rembrandt',0,false]])
+})
+
+test('manual directions, held frame and direct navigation reset the countdown without stale ticks',()=>{
+  let index
+  const reel=createShowcase((_,i)=>index=i,()=>{})
+  reel.open()
+  reel.key('ArrowLeft')
+  assert.equal(index,3)
+  reel.step(1)
+  assert.equal(index,0)
+  reel.tick(100,false)
+  reel.tick(3200,false)
+  reel.select(2)
+  assert.equal(reel.tick(3500,false),0)
+  close(reel.tick(5100,false),.5)
+  close(reel.tick(14000,true),.5)
+  close(reel.tick(20000,false),.5)
+  reel.tick(21600,false)
+  assert.equal(index,3)
+})
+
+test('start and Enter commit the exact displayed lighting, Escape preserves an existing edit',()=>{
+  const original=initial()
+  original.rotation=34
+  let studio=original
+  const reel=createShowcase(()=>{},scene=>{if(scene)studio=scene})
+  reel.open()
+  reel.key('ArrowRight')
+  assert.equal(reel.key('Escape'),true)
+  assert.equal(studio,original)
+  assert.equal(studio.rotation,34)
+  for(const [i,id] of ['rembrandt','blinds','slit','portrait-key-cto-rim'].entries()){
+    reel.open()
+    reel.select(i)
+    if(i===2)reel.key('Enter')
+    else reel.close(true)
+    assert.equal(reel.active(),false)
+    const expected=initial()
+    apply(expected,presets.find(p=>p.id===id))
+    assert.deepEqual(studio,expected)
+    assert.equal(reel.key('ArrowRight'),false)
+  }
+})
+
+test('Agent command, preset and AI capture leave the reel synchronously before accessing the editor',async()=>{
+  const exits=[]
+  const reel=createShowcase(()=>{},s=>exits.push(s))
+  async function access(payload){
+    assert.equal(reel.active(),false)
+    return payload
+  }
+  const api=agentActions(reel.close,access,access)
+  reel.open()
+  assert.deepEqual(await api.command({subjectYaw:10}),{subjectYaw:10})
+  reel.open()
+  assert.deepEqual(await api.applyPreset('Slit',{instant:true}),{preset:'Slit',instant:true})
+  reel.open()
+  assert.equal(await api.captureAiKit('lit'),'lit')
+  await api.command({})
+  assert.deepEqual(exits,[undefined,undefined,undefined])
+})
 
 test('SquareV1 default, OFF mask, and V24 role translation', () => {
   const s = initial()

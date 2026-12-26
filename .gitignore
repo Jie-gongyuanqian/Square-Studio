@@ -1,6 +1,7 @@
 node_modules/
 dist/
 promo/
+footage/
 *.zip
 examples/*.mp4
 .codex-*.md

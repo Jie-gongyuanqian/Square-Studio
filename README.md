@@ -1,5 +1,32 @@
 # Square Studio V4.0
 
+**浏览器里零安装的 3D 实时人像布光影棚** —— 直接在脸上划出光线、逐灯拆解教学、百叶窗/一线天/树影等 6 款电影级造影道具、1200×1600 扫码复现布光卡，支持电脑 / iPad / 手机触控。
+
+👉 **[在线立即体验（无需安装，打开即用）](https://jie-gongyuanqian.github.io/Square-Studio/)**
+
+<table>
+  <tr>
+    <td width="34%" align="center">
+      <img src="./examples/demo-preview.gif" alt="Square Studio 光影演示动图" width="100%" />
+      <br /><sub>划光 · 百叶窗 · 一线天 · 3D 光束环绕</sub>
+    </td>
+    <td width="66%" align="center">
+      <img src="./examples/studio-v4.png" alt="Square Studio V4 桌面首屏" width="100%" />
+      <br /><sub>成片主视觉 + 右上角 3D 影棚实时联动</sub>
+    </td>
+  </tr>
+</table>
+
+<details open>
+<summary><b>30 种实机 60fps 光影与造影效果一览（点击展开 / 收起）</b></summary>
+<br />
+<p align="center">
+  <img src="./examples/lighting-showcase.jpg" alt="Square Studio 30 镜光影效果索引" width="100%" />
+</p>
+</details>
+
+---
+
 在浏览器里练习人像布光。打开影棚，大卫胸像的实时成片占主画面，右上角小窗同步显示灯架、光束和机位。点小窗或 ⇄ 可放大 3D 影棚，再点一次回到成片。
 
 ## 一分钟上手

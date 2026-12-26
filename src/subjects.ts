@@ -1,7 +1,8 @@
 import * as T from 'three'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { dims, type Asset, type Size } from './state'
+import { createPoseRig } from './poses'
+import { dims, type Asset } from './state'
 
 const plaster=new T.MeshStandardMaterial({color:0xdcdad5,roughness:.78,metalness:.04})
 plaster.onBeforeCompile=shader=>{
@@ -10,8 +11,6 @@ plaster.onBeforeCompile=shader=>{
     gl_FragColor.rgb+=(grain-.5)*.019;
   `)
 }
-const ceramic=new T.MeshStandardMaterial({color:0xd8d3c7,roughness:.56})
-const steel=new T.MeshStandardMaterial({color:0xb8a892,roughness:.24,metalness:.68})
 export function solid(g:T.BufferGeometry,m:T.Material=plaster){
   const mesh=new T.Mesh(g,m)
   mesh.castShadow=mesh.receiveShadow=true
@@ -108,101 +107,20 @@ function bust(){
   }
   return group
 }
-function stillLife(){
-  const group=new T.Group()
-  const glass=new T.MeshPhysicalMaterial({color:0xe2ded2,roughness:.42,metalness:.04,clearcoat:.48,clearcoatRoughness:.19,
-    sheen:.54,sheenColor:new T.Color(0xdcd4ca),sheenRoughness:.55})
-  // Approximate scattering through an etched bottle with light entering from the back.
-  // Keep it in the direct lighting loop so exposure and gel changes remain live.
-  glass.onBeforeCompile=shader=>{
-    const getLight='getSpotLightInfo( spotLight, geometryPosition, directLight );'
-    const lighting=T.ShaderChunk.lights_fragment_begin.replace(getLight,getLight+`
-      { float throughBottle=pow(max(0.,-dot(geometryNormal,directLight.direction)),.65);
-      float edge=pow(1.-abs(dot(geometryNormal,geometryViewDir)),1.5);
-      reflectedLight.directDiffuse+=directLight.color*diffuseColor.rgb*throughBottle*(.012+.18*edge); }
-    `)
-    shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',lighting)
-  }
-  const stone=new T.MeshStandardMaterial({color:0x97897c,roughness:.72})
-  function box(w:number,h:number,d:number,r:number,x:number,y:number,z:number,mat:T.Material){
-    const o=solid(new RoundedBoxGeometry(w,h,d,5,r),mat)
-    o.position.set(x,y,z);group.add(o);return o
-  }
-  function cylinder(r:number,h:number,y:number,m:T.Material,x=0,z=0){
-    const o=solid(new T.CylinderGeometry(r,r,h,64),m);o.position.set(x,y,z);group.add(o)
-  }
-  cylinder(.083,.019,.0095,stone,.011,-.008)
-  cylinder(.071,.036,.037,ceramic,.006,-.003)
-  const wedge=new T.CylinderGeometry(.044,.044,.038,64)
-  const vertices=wedge.attributes.position
-  for(let i=0;i<vertices.count;i++){
-    if(vertices.getY(i)>0)vertices.setY(i,.019+.29*vertices.getX(i))
-  }
-  wedge.computeVertexNormals()
-  const plinth=solid(wedge,stone)
-  plinth.position.set(.116,.019,-.022);group.add(plinth)
-  // These display blocks belong to the base, even though they turn with the bottle.
-  for(const block of group.children)block.userData.maskRegion='base'
-  box(.111,.128,.068,.014,0,.119,0,glass)
-  cylinder(.023,.007,.185,steel)
-  cylinder(.015,.008,.191,steel)
-  cylinder(.029,.024,.206,new T.MeshStandardMaterial({color:0x514c45,metalness:.55,roughness:.3}))
-  cylinder(.0294,.002,.217,steel)
-  const paper=ceramic.clone()
-  paper.onBeforeCompile=glass.onBeforeCompile
-  box(.068,.052,.001,.0004,0,.12,.034,paper)
-  const label=document.createElement('canvas');label.width=512;label.height=384
-  const c=label.getContext('2d')!
-  c.fillStyle='#38332d';c.textAlign='center';c.font='48px Georgia';c.fillText('O B J E T',256,155)
-  c.font='22px sans-serif';c.fillText('N °   0 1',256,212);c.font='17px sans-serif';c.fillText('E A U   D E   P A R F U M',256,319)
-  const text=new T.CanvasTexture(label)
-  const plaque=solid(new T.PlaneGeometry(.066,.05),new T.MeshStandardMaterial({map:text,transparent:true,depthWrite:false}))
-  plaque.position.set(0,.12,.0346);plaque.castShadow=false;group.add(plaque)
-  oval(group,-.087,.041,.066,.041,.041,.041).userData.maskRegion='foreground'
-  group.scale.setScalar(.2/.218)
-  return group
-}
-function mannequin(){
-  const group=new T.Group()
-  const head=bust();head.remove(head.children[1]);head.scale.setScalar(.85);head.position.y=1.3175;group.add(head)
-  group.add(sculpture([[790,103,54,-59],[847,145,82,-89],[923,151,91,-96],[1055,106,68,-73],
-    [1147,125,79,-86],[1230,154,103,-91],[1300,173,92,-91],[1350,186,72,-87],
-    [1376,157,68,-79],[1412,75,54,-62],[1431,56,42,-51],[1518,49,42,-49]]))
-  function limb(a:Vec3,b:Vec3,r1:number,r2:number){
-    const start=new T.Vector3(...a),end=new T.Vector3(...b),axis=end.clone().sub(start)
-    const obj=solid(new T.CylinderGeometry(r2,r1,axis.length(),32))
-    obj.position.lerpVectors(start,end,.5);obj.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),axis.normalize())
-    group.add(obj)
-    oval(group,...a,r1,r1,r1);oval(group,...b,r2,r2,r2)
-  }
-  for(const j of [-1,1]){
-    const knee:Vec3=[.096*j,.485,j*.034],ankle:Vec3=[j*.128,.105,j*.056]
-    limb([j*.081,.846,0],knee,.083,.054)
-    limb(knee,[j*.105,.36,j*.04-.017],.051,.056)
-    limb([j*.105,.36,j*.04-.017],ankle,.056,.031)
-    oval(group,j*.131,.048,.045+j*.056,.046,.048,.108).rotation.y=j*.1
-    const elbow:Vec3=[j*.225,1.032,-.045]
-    limb([j*.17,1.30,0],elbow,.055,.036)
-    limb(elbow,[j*.218,.78,.044],.04,.024)
-    oval(group,j*.216,.716,.057,.027,.089,.041).rotation.x=-.16
-  }
-  return group
-}
-type Vec3=[number,number,number]
-export function builtIn(size:Size){
-  const group={medium:bust,small:stillLife,large:mannequin}[size]()
-  if(size==='medium')group.scale.setScalar(.5/.45)
+export function builtIn(){
+  const group=bust()
+  group.scale.setScalar(dims.medium.height/.45)
   return group
 }
 
-export function fit(source:T.Object3D,size:Size){
+export function fit(source:T.Object3D){
   const g=new T.Group(),copy=source.clone(true)
   g.add(copy)
   const box=new T.Box3().setFromObject(g,true),center=box.getCenter(new T.Vector3())
   const spans=box.getSize(new T.Vector3()),h=spans.y||Math.max(spans.x,spans.z)
   if(!Number.isFinite(h)||h<=0)throw Error('模型没有有效的几何体')
   copy.position.sub(new T.Vector3(center.x,box.min.y,center.z))
-  g.scale.setScalar(dims[size].height/h)
+  g.scale.setScalar(dims.medium.height/h)
   return g
 }
 export async function fileAssets(files:File[]):Promise<Asset[]> {
@@ -245,72 +163,93 @@ export async function parseAssets(files:Asset[]){
   return scene
 }
 
-// Bake the chosen frame once. Static meshes can share the same shadow passes
-// as the bust, with no skeleton updates or bind-pose bounds on later frames.
-function freezePose(root:T.Object3D){
-  root.updateMatrixWorld(true)
-  const parts:T.SkinnedMesh[]=[]
-  root.traverse(o=>{if(o instanceof T.SkinnedMesh)parts.push(o)})
-  for(const part of parts){
-    const geo=part.geometry.clone(),{position,normal}=geo.attributes
-    const point=new T.Vector3(),end=new T.Vector3()
-    for(let i=0;i<position.count;i++){
-      point.fromBufferAttribute(position,i)
-      end.fromBufferAttribute(normal,i).add(point)
-      part.applyBoneTransform(i,point)
-      part.applyBoneTransform(i,end).sub(point).normalize()
-      position.setXYZ(i,point.x,point.y,point.z)
-      normal.setXYZ(i,end.x,end.y,end.z)
+// A shallow circular cut across each facet, separated by a narrow flat fillet.
+// Share the seam vertices so grazing light stays continuous around the shaft.
+function flutedShaft(bottom:number,top:number){
+  const flutes=20,samples=12,radius=.113,depth=.006
+  const half=Math.PI/flutes,width=radius*Math.sin(half)*.88
+  const arc=(width*width+depth*depth)/(2*depth)
+  const points:number[]=[],indices:number[]=[]
+  const count=flutes*(samples+1)
+  for(let i=0;i<flutes;i++){
+    const a=2*i*half,cos=Math.cos(a),sin=Math.sin(a)
+    for(let j=0;j<=samples;j++){
+      const u=width*(2*j/samples-1)
+      const r=radius*Math.cos(half)+arc-depth-Math.sqrt(arc*arc-u*u)
+      const x=u*cos+r*sin,z=r*cos-u*sin
+      const k=points.length/3,next=(k+2)%(2*count)
+      points.push(x,bottom,z,x*.93,top,z*.93)
+      indices.push(k,next,k+1,next,next+1,k+1)
     }
-    // The surface has a disconnected, rigid Head island. Remove only its
-    // triangles, leaving the separate graphite neck and the idle pose intact.
-    const head=part.skeleton.bones.find(b=>/Head$/.test(b.name))
-    const joint=/joint/i.test((part.material as T.Material).name)
-    const finish=new T.MeshStandardMaterial({color:joint?0x7b7f86:0xdbd8d2,roughness:joint?.52:.68})
-    if(head&&!joint&&geo.index){
-      const id=part.skeleton.bones.indexOf(head)
-      const indices=Array.from(geo.index.array).filter(i=>geo.attributes.skinIndex.getX(i)!==id)
-      geo.setIndex(indices)
-      // Head coordinates are centimetres. Sink the skull base around the neck joint.
-      const face=bust()
-      face.remove(face.children[1])
-      face.name='SculptedHead'
-      face.scale.set(86,93,98)
-      face.position.set(0,-21,1.4)
-      face.traverse(o=>{if(o instanceof T.Mesh)o.material=finish})
-      head.add(face)
-    }
-    geo.deleteAttribute('skinIndex');geo.deleteAttribute('skinWeight')
-    geo.computeBoundingBox();geo.computeBoundingSphere()
-    const mesh=solid(geo,finish)
-    mesh.applyMatrix4(part.matrix)
-    part.parent!.add(mesh);part.removeFromParent()
   }
+  const geo=new T.BufferGeometry()
+  geo.setAttribute('position',new T.Float32BufferAttribute(points,3))
+  geo.setIndex(indices)
+  geo.computeVertexNormals()
+  return geo
 }
-export async function loadBuiltIn(size:'medium'|'large'){
+
+export function romanColumn(){
+  const column=new T.Group(),height=dims.medium.base
+  column.name='RomanColumn'
+  column.userData.maskRegion='base'
+  const stone=new T.MeshStandardMaterial({color:0xc9c3ba,roughness:.88})
+  stone.onBeforeCompile=plaster.onBeforeCompile
+  function part(name:string,geometry:T.BufferGeometry,y=0){
+    const mesh=solid(geometry,stone)
+    mesh.name=name
+    mesh.position.y=y
+    mesh.userData.maskRegion='base'
+    column.add(mesh)
+  }
+  const moulding=(profile:number[][])=>new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r,y)),96)
+  part('Plinth',new RoundedBoxGeometry(.36,.066,.36,4,.006),.033)
+  part('Torus',moulding([
+    [0,.066],[.156,.066],[.156,.076],[.146,.078],[.151,.081],[.154,.087],
+    [.153,.093],[.149,.098],[.141,.101],[.128,.103],[.122,.108],[.121,.115],
+    [.127,.119],[.128,.124],[.125,.129],[.116,.132],[.116,.14],[0,.14]
+  ]))
+  part('FlutedShaft',flutedShaft(.14,height-.118))
+  part('Echinus',moulding([
+    [0,0],[.11,0],[.113,.003],[.113,.008],[.106,.012],[.106,.029],
+    [.114,.031],[.114,.036],[.11,.039],[.117,.042],[.124,.046],[.134,.054],
+    [.142,.064],[.145,.072],[.145,.077],[0,.077]
+  ]),height-.118)
+  part('Abacus',new RoundedBoxGeometry(.322,.041,.322,4,.004),height-.0205)
+  return column
+}
+
+export async function loadBuiltIn(){
   const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js')
-  const asset=await new GLTFLoader().loadAsync(size==='medium'
-    ?'./models/marble_bust/marble_bust_01_1k.gltf':'./models/fullbody_mannequin.glb')
-  return prepareBuiltIn(size,asset)
+  return prepareBuiltIn(await new GLTFLoader().loadAsync('./models/marble_bust/david_bust.gltf'))
 }
-export function prepareBuiltIn(size:'medium'|'large',{scene,animations}:GLTF){
-  if(size==='large'){
-    const idle=animations.find(a=>a.name.toLowerCase()==='idle')
-    if(idle){
-      const mixer=new T.AnimationMixer(scene)
-      mixer.clipAction(idle).play()
-      mixer.setTime(idle.duration*.25)
-    }
-    freezePose(scene)
-  }else{
-    scene.rotation.y=14*Math.PI/180
-    scene.traverse(o=>{
-      if(!(o instanceof T.Mesh))return
-      o.castShadow=o.receiveShadow=true
-      o.material.roughness=.87
-      o.material.normalScale.setScalar(.83)
-      o.material.shadowSide=T.BackSide
-    })
-  }
-  return fit(scene,size)
+export function prepareBuiltIn({scene}:GLTF){
+  scene.traverse(o=>{
+    if(!(o instanceof T.Mesh))return
+    o.userData.maskRegion='subject'
+    o.castShadow=o.receiveShadow=true
+    o.material.roughness=.84
+    o.material.shadowSide=T.BackSide
+    o.material.onBeforeCompile=plaster.onBeforeCompile
+  })
+  return fit(scene)
+}
+
+export function prepareModel({scene,animations}:GLTF){
+  const stone=new T.MeshStandardMaterial({color:0xe3dfd8,roughness:.78,metalness:.03})
+  stone.onBeforeCompile=plaster.onBeforeCompile
+  scene.traverse(mesh=>{
+    if(!(mesh instanceof T.SkinnedMesh))return
+    mesh.material=stone
+    mesh.castShadow=mesh.receiveShadow=true
+    mesh.userData.maskRegion='subject'
+  })
+  return createPoseRig(scene,animations)
+}
+export async function loadModel(){
+  const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js')
+  const loader=new GLTFLoader()
+  // Skip the original texture atlas. Only the skinned geometry is needed.
+  loader.register(parser=>({name:'plaster',beforeRoot(){parser.json.materials=[{}];return null}}))
+  return prepareModel(await loader.loadAsync('./models/pose_model.glb'))
 }

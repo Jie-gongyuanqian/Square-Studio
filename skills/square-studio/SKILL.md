@@ -1,6 +1,6 @@
 ---
 name: square-studio
-description: 用 Square Studio 的本地 CLI 和浏览器预演人像、静物布光与构图，生成 AI 垫图三件套、手机扫码预设或 V24 配置。Use for live Square Studio lighting, camera framing, mask and depth exports, Square App QR codes and remote.py handoff.
+description: 用 Square Studio 的本地 CLI 和浏览器预演人像布光与构图，生成 AI 垫图三件套、手机扫码预设或 V24 配置。Use for live Square Studio lighting, camera framing, mask and depth exports, Square App QR codes and remote.py handoff.
 ---
 
 # Square Studio · 影棚助手
@@ -14,8 +14,8 @@ Run from the repository root. The CLI checks localhost ports 5173 and 4173 in or
 ## 拍摄意图 / Translate the brief
 
 1. 先读 `state`。先确定主体、可用灯数和类型，再定主光方向、明暗反差、背景、取景和交付方式。用户只想改一个参数时，只发那个字段。要重建整套布光时才使用 `preset`。可从 `src/state.ts` 查预设原名和 ID。
-2. Select `small` for products, `medium` for busts or `large` for full figures. Use `led` with brightness and kelvin, or `strobe` with evSteps. Explicitly activate **and** switch on new groups. Disable unused groups for a fixed lamp count. Azimuth 0 faces the subject from the camera side, negative goes left and ±180 is behind at the default camera position.
-3. 暗调先用黑墙、侧前主光和较弱的侧逆光。柔和商业照可用左右柔光箱，主辅相差 1–2 档。静物留白可从「九宫格三分」开始。先在影棚主屏展示灯位，再切 `cameraMain:true` 看构图、遮挡和高光。检查实际画面，不把模拟值当作实拍测光结论。
+2. The built-in portrait is `medium`. Omit `subjectSize` for new commands. Use `led` with brightness and kelvin, or `strobe` with evSteps. Explicitly activate **and** switch on new groups. Disable unused groups for a fixed lamp count. Azimuth 0 faces the subject from the camera side, negative goes left and ±180 is behind at the default camera position.
+3. 暗调先用黑墙、侧前主光和较弱的侧逆光。柔和商业照可用左右柔光箱，主辅相差 1–2 档。三分构图可从「45° 侧脸 · 短光轮廓」开始。先在影棚主屏展示灯位，再切 `cameraMain:true` 看构图、遮挡和高光。检查实际画面，不把模拟值当作实拍测光结论。
 
 ### 示例 / Example
 

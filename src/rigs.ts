@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { makeBeam } from './beams'
 import { type Modifier } from './state'
 
 // A fixed studio reflection gives black hardware a readable silhouette even with every flash muted.
@@ -151,44 +152,15 @@ function modifierShape(mod:Modifier,glow:T.MeshBasicMaterial){
   }
   return g
 }
-function beam(){
-  const geo=new T.PlaneGeometry(2,1,1,1)
-  const mat=new T.ShaderMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending,
-    uniforms:{tint:{value:new T.Color()},strength:{value:0},widths:{value:new T.Vector2()}},
-    vertexShader:`
-      varying vec2 vUv;
-      uniform vec2 widths;
-      void main(){
-        vUv=uv;
-        vec4 origin=modelViewMatrix*vec4(0.,0.,0.,1.);
-        vec4 end=modelViewMatrix*vec4(0.,0.,1.,1.);
-        vec2 axis=normalize((end.xy/end.w-origin.xy/origin.w)+vec2(.000001));
-        vec4 p=mix(origin,end,uv.y);
-        p.xy+=vec2(-axis.y,axis.x)*position.x*mix(widths.x,widths.y,uv.y);
-        gl_Position=projectionMatrix*p;
-      }`,
-    fragmentShader:`
-      varying vec2 vUv;
-      uniform vec3 tint;
-      uniform float strength;
-      void main(){
-        float t=vUv.y;
-        float x=abs(vUv.x*2.-1.);
-        float edge=1.-smoothstep(.48-.44*t,1.,x);
-        float alpha=pow(1.-t,1.7)*edge*smoothstep(0.,.045,t);
-        gl_FragColor=vec4(tint,strength*alpha);
-      }`})
-  const o=new T.Mesh(geo,mat);o.frustumCulled=false;o.renderOrder=4
-  return o
-}
 export function rig(id:number){
-  const isCamera=id===4,stand=tripod(isCamera),head=new T.Group(),root=new T.Group()
+  const isCamera=id>=4,stand=tripod(isCamera),head=new T.Group(),root=new T.Group()
   root.userData.pick=id;root.add(head,stand.group)
   const glow=new T.MeshBasicMaterial({toneMapped:false})
   const filters=isCamera?[]:(['bare','softbox','grid'] as const).map(m=>modifierShape(m,glow))
   if(isCamera)cameraBody(head)
   else {lightBody(head);head.add(...filters)}
-  const cone=beam();root.add(cone);cone.userData.ignore=true
+  const beam=isCamera?null:makeBeam()
+  if(beam)root.add(beam.group)
   const haloCanvas=document.createElement('canvas');haloCanvas.width=haloCanvas.height=128
   const ctx=haloCanvas.getContext('2d')!,gr=ctx.createRadialGradient(64,64,0,64,64,64)
   gr.addColorStop(0,'#fff');gr.addColorStop(.3,'#ffffff42');gr.addColorStop(1,'#ffffff00')
@@ -198,20 +170,16 @@ export function rig(id:number){
   sprite.userData.ignore=true;root.add(sprite)
   const frustum=lines(root,new Array(8*6).fill(0),0xebe6db,.245)
   frustum.frustumCulled=false;frustum.userData.ignore=true
-  function place(position:T.Vector3,target:T.Vector3,scale:number,mod:number,color:T.Color,amount:number,angle:number,helpers:boolean,fov:number,aspect:number,offset2D=new T.Vector2()) {
+  function place(position:T.Vector3,target:T.Vector3,scale:number,mod:number,color:T.Color,amount:number,beams:boolean,helpers:boolean,fov:number,aspect:number,offset2D=new T.Vector2()) {
     head.position.copy(position);head.lookAt(target);head.scale.setScalar(scale)
     stand.place(position,scale)
     filters.forEach((f,i)=>f.visible=i===mod)
     glow.color.copy(color).multiplyScalar(amount>0?.8+.45*amount:.065)
     const dir=target.clone().sub(position),length=dir.length(),offset=(isCamera?.13:mod===1?.154:.069)*scale
     const start=position.clone().addScaledVector(dir.normalize(),offset)
-    cone.visible=helpers&&!isCamera&&amount>0
+    beam?.place(start,target,mod,color,amount,beams&&length>offset)
     sprite.visible=!isCamera&&amount>0
     if(!isCamera){
-      cone.position.copy(start);cone.lookAt(target);cone.scale.z=Math.max(.001,length-offset)
-      cone.material.uniforms.tint.value.copy(color).convertLinearToSRGB()
-      cone.material.uniforms.strength.value=amount*(mod===2?.57:.335)
-      cone.material.uniforms.widths.value.set(scale*(mod===1?.19:.069),length*angle*.66)
       sprite.position.copy(start);sprite.scale.setScalar(scale*(mod===1?.76:.48))
       sprite.material.color.copy(color);sprite.material.opacity=amount*.49
     }

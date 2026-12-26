@@ -1,4 +1,9 @@
-import { getPreset,models,title,type Studio,type Vec,initial,presets,dims,tint,readAngles,brightness,ratios,guides,leds } from './state'
+import { validPosture } from './poses'
+import {
+  subjectSizes,blockShapes,maskRoles,boardKeys,goboKeys,axisMin,axisMax,propKeys,getPreset,models,title,
+  initial,presets,dims,tint,readAngles,brightness,ratios,guides,leds,
+  type Prop,type Studio,type Vec,type Camera,type WhiteboxBlock
+} from './state'
 
 const mask=(s:Studio,predicate:(i:number)=>boolean)=>s.lights.reduce((n,_,i)=>n+(predicate(i)?1<<i:0),0)
 export const command='python tools/remote.py import setup.squarev24.json --apply'
@@ -31,32 +36,94 @@ export function legacy(s:Studio){
 export function sceneFile(s:Studio){
   return {schema:'square-studio-v1',name:title(s),squareV1:square(s),v24Compat:legacy(s),studio:s}
 }
-const vec=(a:unknown):a is Vec=>Array.isArray(a)&&a.length===3&&a.every(n=>Number.isFinite(n)&&Math.abs(n)<1000)
+export const vec=(a:unknown):a is Vec=>Array.isArray(a)&&a.length===3&&[0,1,2].every(i=>Number.isFinite(a[i])&&Math.abs(a[i])<1000)
+const validProp=(p:Prop)=>p&&typeof p.on==='boolean'&&vec(p.offset)&&(p.rotation===undefined||vec(p.rotation))
+const validAccessory=(p:Prop)=>validProp(p)&&p.offset.every(n=>Math.abs(n)<=10)
 const range=(v:number,lo:number,hi:number)=>Number.isFinite(v)&&v>=lo&&v<=hi
 const int=(n:number,hi:number,lo=0)=>Number.isInteger(n)&&n>=lo&&n<=hi
+export function validCamera(c:Camera){
+  return !!c&&(c.framing===undefined||c.framing==='half'||c.framing==='full')&&vec(c.position)&&vec(c.target)&&typeof c.autoAim==='boolean'&&[null,'level','high','low','top'].includes(c.pose)&&
+    range(c.focalLength,24,135)&&range(c.aperture,1.4,16)&&range(c.iso,100,1600)&&['FF','APS-C'].includes(c.sensorFormat)
+}
+export function validBlocks(value:unknown):value is WhiteboxBlock[]{
+  if(!Array.isArray(value))return false
+  const ids=new Set<string>()
+  for(const b of value){
+    if(!b||typeof b.id!=='string'||!b.id.trim()||ids.has(b.id)||typeof b.name!=='string'||!b.name.trim()||
+      typeof b.shape!=='string'||!Object.hasOwn(blockShapes,b.shape)||typeof b.maskRole!=='string'||!Object.hasOwn(maskRoles,b.maskRole)||
+      (b.blockColor!==undefined&&(typeof b.blockColor!=='string'||!/^#[0-9a-f]{6}$/i.test(b.blockColor)))||
+      !vec(b.position)||!vec(b.rotation)||!vec(b.scale)||!b.scale.every((v:number)=>v>0))return false
+    ids.add(b.id)
+  }
+  return true
+}
+// V1/V2 store absolute metres. Rebase the rigs only after validating all vectors.
+// Old medium scenes share the same size key, but used a much lower aim point.
+const oldStages={
+  small:{focus:.16,center:.157,dist:.75,cam:.81,scale:.53},
+  medium:{focus:.425,center:.355,dist:1.35,cam:2.18,scale:1},
+  large:{focus:1.06,center:.867,dist:2.6,cam:7.25,scale:2.55}
+}
+export const retiredPreset=(id:string)=>/^p-(grid|45|top|sun|rim|sides|fill|spot|edge|white|luxe|three|four|wrap)$/i.test(id)
+function migrateStage(s:Studio,size:typeof subjectSizes[number]){
+  const old=oldStages[size],d=dims.medium,z=s.subjectZ
+  const near=(a:number,b:number)=>Math.abs(a-b)<1e-6
+  if(near(s.camera.target[1],d.focus)&&s.lights.every(l=>!l.autoAim||near(l.target[1],d.focus)))return
+  if(size==='medium'&&!(s.camera.autoAim&&near(s.camera.target[1],old.center))&&
+    !s.lights.some(l=>l.autoAim&&near(l.target[1],old.focus)))return
+  s.subjectZ=z/old.scale
+  const move=([x,y,depth]:Vec,center:number,k:number):Vec=>
+    [x*k,d.focus+(y-center)*k,s.subjectZ+(depth-z)*k]
+  for(const c of [s.camera,s.secondCamera]){
+    if(!c)continue
+    c.position=move(c.position,old.center,d.cam/old.cam)
+    c.target=move(c.target,old.center,d.cam/old.cam)
+  }
+  for(const l of s.lights){
+    l.position=move(l.position,old.focus,d.dist/old.dist)
+    l.target=move(l.target,old.focus,1/old.scale)
+    readAngles(l)
+  }
+  // The overview is an editor view, independent of the saved taking cameras.
+  delete s.orbit
+}
 export function readScene(text:string):Studio{
   const data=JSON.parse(text)
   if(data?.schema!=='square-studio-v1'||!data.studio)throw Error('请选择 Square Studio 完整场景 JSON')
+  delete data.studio.lesson // Retired V3.0 field
   const old=data.studio.category===undefined
-  const s:Studio={...initial(),...data.studio}
+  const defaults=initial(),s:Studio={...defaults,...data.studio}
+  // V4.0.1 stored both original panels together. Only migrate that exact shape.
+  if(s.gobos&&Object.keys(s.gobos).length===2&&s.gobos.blinds&&s.gobos.window)
+    s.gobos={...defaults.gobos,...s.gobos}
+  const size:typeof subjectSizes[number]=s.subjectSize
+  if(!subjectSizes.includes(size))throw Error('场景主体无效')
+  s.subjectSize='medium'
+  if(typeof s.presetId==='string'&&retiredPreset(s.presetId))s.presetId=null
   if(old){s.category='strobe';s.pro=true}
   const c=s.camera
+  if(c&&typeof c==='object'&&c.sensorFormat===undefined)c.sensorFormat='FF'
   const invalid=()=>{throw Error('场景参数无效，已保留原场景')}
-  if(!['led','strobe'].includes(s.category)||typeof s.ratio!=='string'||!Object.hasOwn(ratios,s.ratio)||
+  if(!['bust','model'].includes(s.subjectMode)||!validPosture(s.posture)||
+    (s.subjectMode==='model'&&(size!=='medium'||s.assets))||!['led','strobe'].includes(s.category)||typeof s.ratio!=='string'||!Object.hasOwn(ratios,s.ratio)||
     typeof s.guide!=='string'||!Object.hasOwn(guides,s.guide)||!range(s.rotation,-90,90)||
     typeof s.pro!=='boolean'||typeof s.swapped!=='boolean'||!Array.isArray(s.compositionOffset)||
     s.compositionOffset.length!==2||!s.compositionOffset.every(v=>range(v,-.5,.5))||
-    !Array.isArray(s.props)||s.props.length!==3||!s.props.every(p=>p&&typeof p.on==='boolean'&&vec(p.offset))||
-    !['small','medium','large'].includes(s.subjectSize)||!['black','gray','white'].includes(s.backdrop)||
-    !Number.isFinite(s.subjectZ)||Math.abs(s.subjectZ)>dims[s.subjectSize].scale*1.03||
+    !Array.isArray(s.props)||s.props.length!==propKeys.length||!s.props.every(validProp)||
+    typeof s.beams!=='boolean'||!s.boards||Object.keys(s.boards).length!==boardKeys.length||
+    !boardKeys.every(k=>validAccessory(s.boards[k]))||
+    !s.gobos||Object.keys(s.gobos).length!==goboKeys.length||!goboKeys.every(k=>{
+      const p=s.gobos[k]
+      return validAccessory(p)&&(p.axis===undefined||range(p.axis,axisMin,axisMax))
+    })||
+    !['black','gray','white'].includes(s.backdrop)||
+    !Number.isFinite(s.subjectZ)||Math.abs(s.subjectZ)>(s.subjectMode==='model'?dims.full.scale:oldStages[size].scale)*1.03||
     (s.presetId!==null&&!presets.some(p=>p.id===s.presetId))||
     ![1,3,10].includes(s.step)||typeof s.hss!=='boolean'||typeof s.helpers!=='boolean'||typeof s.trueScale!=='boolean'||
-    !int(s.ch,32,1)||!int(s.id,99)||!c||!vec(c.position)||!vec(c.target)||typeof c.autoAim!=='boolean'||![null,'level','high','low','top'].includes(c.pose)||
-    !range(c.focalLength,24,135)||!range(c.aperture,1.4,16)||
-    !range(c.iso,100,1600)||!Array.isArray(s.lights)||s.lights.length!==4||
+    !int(s.ch,32,1)||!int(s.id,99)||!validCamera(c)||!validBlocks(s.blocks)||
+    (s.secondCamera!==null&&!validCamera(s.secondCamera))||!int(s.activeCamera,s.secondCamera?1:0)||
+    !Array.isArray(s.lights)||s.lights.length!==4||
     (s.orbit&&(!vec(s.orbit.position)||!vec(s.orbit.target))))invalid()
-  if(c.sensorFormat===undefined)c.sensorFormat='FF'
-  if(!['FF','APS-C'].includes(c.sensorFormat))invalid()
   for(const l of s.lights){
     if(!l||!int(l.model,models.length-1)||!int(l.evSteps,models[l.model].max)||!int(l.role,4)||
       ![l.active,l.on,l.autoAim].every(x=>typeof x==='boolean')||!vec(l.position)||!vec(l.target)||
@@ -72,5 +139,6 @@ export function readScene(text:string):Studio{
   }
   if(!s.lights.some(l=>l.active)||s.solo!==null&&(!int(s.solo,3)||!s.lights[s.solo].active))invalid()
   if(s.assets&&!Array.isArray(s.assets))invalid()
+  if(s.subjectMode==='bust')migrateStage(s,size)
   return s
 }

@@ -1,4 +1,12 @@
+import {gels,models,tint,type Studio,type Light} from './state'
+
 const paths:Record<string,string>={
+  play:'<path fill="currentColor" d="M6 4v16l13-8z"/>',
+  pause:'<path d="M8 5v14M16 5v14" stroke-width="4"/>',
+  panels:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
+  presets:'<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>',
+  turn:'<path d="M8 8a5 5 0 1 1 8 0v2M3 11c-3 4 1 7 9 7s12-3 9-7M8 15l4 3-4 3"/>',
+  star:'<path d="m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.3-5.7-3-5.7 3 1.1-6.3-4.6-4.5 6.4-.9Z"/>',
   replay:'<path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/><path d="m10 9 5 3-5 3z"/>',
   ruler:'<path d="M3 6h18v12H3zM7 6v5m5-5v3m5-3v5"/>',
   sound:'<path d="M3 9h4l5-5v16l-5-5H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
@@ -26,41 +34,103 @@ const paths:Record<string,string>={
 }
 export const icon=(name:string,size=16)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`
 export const $=<T extends HTMLElement=HTMLElement>(q:string)=>document.querySelector<T>(q)!
+export const btn=(label:string,attr:string,active=false,cls='')=>`<button ${attr} class="${cls} ${active?'active':''}">${label}</button>`
+export const options=(set:Record<string,string>,val:string,key:string,cls='')=>Object.entries(set).map(([k,label])=>btn(label,`data-${key}="${k}"`,k===val,cls)).join('')
+export function slider(min:number,max:number,step:number,value:number,attrs:string){
+  return `<input type="range" min="${min}" max="${max}" step="${step}" value="${value}" ${attrs} style="--pc:${100*(value-min)/(max-min)}%">`
+}
 export const tool=(id:string,label:string,symbol:string,extra='')=>`<button id="${id}" class="tool ${extra}" title="${label}" aria-label="${label}">${icon(symbol)}<span>${label}</span></button>`
 export const opt=(list:(number|string)[],current:any,labels?:string[])=>list.map((v,i)=>`<option value="${v}" ${v===current?'selected':''}>${labels?.[i]??v}</option>`).join('')
+export function lampControls(s:Studio,l:Light){
+  const m=models[l.model]
+  const classic={none:'白',cto:'暖橙',ctb:'冷蓝',cyan:'冰青'}
+  const color=s.pro?Object.entries(tint).map(([id,hex])=>{
+    const name=gels[id as keyof typeof tint]
+    const label=s.category==='led'?name.replace(/ \(\d+K\)$/,''):name
+    return `<button data-gel="${id}" title="${label}" aria-pressed="${l.gel===id}" style="background:${hex}"></button>`
+  }).join(''):Object.entries(classic).map(([id,label])=>
+    `<button data-gel="${id}" aria-pressed="${l.gel===id}"><i style="background:${tint[id as keyof typeof classic]}"></i>${label}</button>`).join('')
+  const fixed=m.minZoom===m.maxZoom
+  const zoom=fixed?'':slider(m.minZoom,m.maxZoom,1,l.zoomMm,'aria-label="灯头焦段" data-zoom')
+  const temperature=s.category==='led'?`<div class="row temp"><span>色温</span>${slider(2700,6500,50,l.kelvin,'data-temp aria-label="色温"')}<output>${l.kelvin}K</output></div>
+    <div class="row gelNotice" hidden>${s.pro?'彩色滤色片生效中（仅白光可调色温）<button class="returnWhite">切回白光</button>':Object.hasOwn(classic,l.gel)?'选择白光可调色温':gels[l.gel]+' · 选择白光可调色温'}</div>`:''
+  const custom=s.pro?`<label class="rainbow" title="自定义色片" data-picked="${l.gel==='custom'}" style="--gel:${l.gelHex}"><input type="color" aria-label="自定义色片" value="${l.gelHex}"></label>`:''
+  return temperature+`<div class="palette">${color}${custom}</div>
+    ${s.pro&&s.category==='strobe'?`<div class="row zoom"><span>灯头焦段</span>${zoom}<output>${fixed?'固定 ':''}${l.zoomMm}mm</output>${l.modifier==='softbox'?'<small>柔光箱漫射</small>':''}</div>`:''}`
+}
+
 export const shell=`
-<header><h1><img src="./icon.svg" alt="">Square Studio</h1>
-<nav><div class="seg" id="level"></div>${tool('share','分享链接','link')}
-<div class="pop">${tool('json','导出','save','accent')}<div id="menu" hidden>
-<button id="ai">${icon('focus')}AI 垫图参考 · 光影 / 深度 / 色块</button>
-${tool('photo','下载纯净成片 PNG','camera')}${tool('card','导出布光卡 PNG','save')}${tool('transfer','传到设备','phone')}
-<div class="pro"><button id="export">${icon('file')}导出完整 JSON</button><button id="import">${icon('file')}导入场景 JSON</button>
-${tool('load','导入模型','cube')}</div></div></div></nav></header>
-<section class="toolbar"><div class="tools"><div class="seg" id="sizes"></div><i></i><div class="pro" id="walls"></div><i class="pro"></i><div class="seg" id="count"></div><i></i></div>
-<div id="presets"></div><div class="quick pro">${tool('replay','重播入场','replay','square')}${tool('scale','实距显示','ruler','square')}${tool('reset','重置视角','reset','square')}${tool('clean','纯净模式','clean')}</div></section>
+<header><h1><img src="./icon.svg" alt="Square Studio"><span>Square Studio</span></h1>
+<nav><div class="seg pro" id="subjects" role="group" aria-label="切换主体"></div>
+<button id="sidebar" title="收起右侧栏" aria-expanded="true" aria-controls="consolePanel">${icon("panels",19)}</button>
+<div class="seg" id="level"></div>${tool('share','分享','link')}
+<div class="pop">${tool('json','导出','save')}<div id="menu" hidden>
+${tool('photo','保存当前成片','camera')}${tool('card','导出教学布光卡（带扫码复现）','save')}
+<div class="row"><button id="flash"></button><button id="shots" title="查看快照" hidden>${icon('compare',18)}</button>
+<button id="sound" title="关闭快门声">${icon('sound',16)}</button></div>
+<hr>
+${tool('ai','AI 垫图参考','focus')}${tool('transfer','传到设备','phone')}
+<div class="files"><button id="export">${icon('file')}导出完整 JSON</button><button id="import">${icon('file')}导入场景 JSON</button>
+${tool('load','导入模型','cube')}<button id="restore" hidden>${icon('reset')}恢复大卫胸像</button></div></div></div></nav></header>
+<section class="toolbar" aria-label="人像布光预设"><div id="groups" role="group" aria-label="预设分组"></div>
+<div id="presets"></div>${tool('save-preset','存为预设','star')}
+<button id="light-demo" data-agent-id="light-demo" aria-controls="demo" aria-expanded="false">${icon('play')}<span>逐灯演示</span></button></section>
+<div id="sharedPreset" hidden><span></span><button id="keepPreset">保存到我的预设</button><button id="dismissPreset" aria-label="关闭分享提示">${icon('close')}</button></div>
 <main>
-<section id="stage">
-<canvas id="world" aria-label="3D 影棚"></canvas><div id="labels"></div>
+<div id="workspace"><section id="stage">
+<canvas id="world" aria-label="实时成片与 3D 影棚"></canvas><div id="labels"></div>
 <div id="hero"><div id="orbit"></div></div>
-<div id="sceneTools"><div class="floating" id="poses"></div>
-<div class="floating" id="angles"></div><details class="floating" id="objects"><summary>${icon('cube',14)} 场景道具 ${icon('down',12)}</summary><div id="propList"></div></details></div>
+<div id="sceneTools" class="floating" role="group" aria-label="场景工具">
+  <details id="rotation"><summary title="主体转角">${icon('turn')}<span id="yaw"></span>${icon('down',12)}</summary><div id="angles"></div></details>
+  <details id="objects"><summary>${icon('plus',15)}添加物件<b id="propCount"></b></summary><div id="propList"></div></details>
+  <button id="beams" aria-pressed="false">${icon('lamp',15)}光束</button>
+</div>
 <section id="pip">
-<button id="enlarge" title="互换主副画面" aria-label="互换主副画面"><span>CAMERA VIEW</span><b>⇄</b></button>
-<div id="inset"><div id="image" aria-label="拖动调整构图"></div></div>
-<div id="composition"></div>
-<div id="exposure"></div><div id="sensor"></div><div id="adjust" hidden></div></section>
+<div id="viewHead"><button id="enlarge" title="互换主副画面" aria-label="互换主副画面"><span>CAMERA VIEW</span><b>⇄</b></button>
+<div id="cameras" class="seg" hidden></div></div>
+<div id="inset"><div id="image" aria-label="拖动调整灯位，按住 Shift 拖动调整构图">
+<div id="cue" hidden><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><line y1="61" vector-effect="non-scaling-stroke"/></svg><i></i><span></span></div>
+<div id="dragHint"></div></div></div>
+<div id="lensHint"></div><div id="exposure"></div></section>
 <div id="tip"></div><div id="flashfx"></div>
+<section id="inspector" class="floating" aria-label="选中操控" hidden></section>
 </section>
-<aside>
-<div class="console"><div class="seg" id="category"></div><div class="pro wireless"><h2>控光台</h2><button id="address"></button></div>
+<section id="demo" aria-label="逐灯布光演示" hidden>
+  <div id="demoInfo" aria-live="polite"><span></span><strong></strong><p></p></div>
+  <button id="theater" aria-pressed="false">${icon('phone',15)}9:16 剧场</button>
+  <button id="demoClose" aria-label="关闭演示">${icon('close',18)}</button>
+  <div id="demoModes" class="seg"><button data-demo-mode="stack">逐灯叠加</button><button data-demo-mode="single">单灯独看</button></div>
+  <div id="demoSteps" role="group" aria-label="演示步骤"></div>
+  <div id="playback">
+    <button id="demoPrev">上一步</button>
+    <button id="demoPlay"></button>
+    <button id="demoNext">下一步</button>
+  </div>
+</section></div>
+<aside id="consolePanel">
+<button id="fold" aria-label="收起抽屉"><span></span>${icon('down',20)}</button>
+<div id="sheetContent">
+<div id="panels" class="seg" role="group" aria-label="控制面板">
+  <button data-panel="light" aria-controls="lightPanel" aria-pressed="true" class="active">${icon('lamp')}<span id="lightCount">灯光</span></button>
+  <button data-panel="camera" aria-controls="cameraPanel" aria-pressed="false">${icon('camera')}相机</button>
+</div>
+<section id="cameraPanel" aria-label="相机参数" hidden></section>
+<section id="lightPanel" aria-label="灯光参数">
+<div class="console"><div class="lightActions"><output id="meter"></output><div class="seg pro" id="category"></div>
+<button id="panelAddLight">${icon('plus',15)}添加灯光</button></div><div class="pro wireless"><h2>控光台</h2><button id="address"></button></div>
 <div id="steps" class="pro"></div></div>
-<section id="inspector" class="floating" hidden></section>
 <section id="cards"></section>
-<footer><div class="seg pro"><button id="solo">SOLO</button><button id="all">ALL</button></div>
-<button id="sound" title="关闭快门声">${icon('sound',16)}</button>
-<button id="shots" title="查看试闪快照" hidden>${icon('compare',18)}</button>
-<button id="flash" class="accent">${icon('flash',17)}试闪对比</button></footer>
-</aside></main>
+<footer class="pro"><div class="seg"><button id="solo">SOLO</button><button id="all">ALL</button></div></footer>
+</section>
+<div class="quick pro"><div id="walls" role="group" aria-label="无影墙"></div>
+${tool('replay','重播入场','replay','square')}${tool('scale','实距显示','ruler','square')}${tool('reset','重置视角','reset','square')}${tool('clean','纯净模式','clean')}</div>
+</div></aside></main>
+<nav id="bottomNav" aria-label="影棚控制">
+  <button data-sheet="presets">${icon('presets',19)}预设</button>
+  <button data-sheet="light">${icon('lamp',20)}灯光</button>
+  <button data-sheet="camera">${icon('camera',20)}相机</button>
+  <button data-sheet="objects">${icon('cube',20)}物件</button>
+</nav>
 <input type="file" id="modelFile" multiple accept=".stl,.glb,.gltf,.bin,.jpg,.jpeg,.png,.webp" hidden>
 <input type="file" id="sceneFile" accept=".json" hidden>
 <dialog></dialog>

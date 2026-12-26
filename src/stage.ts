@@ -1,11 +1,15 @@
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
-import { makeProps,propOrigin } from './props'
-import { maskMap } from './mask'
+import { makeProps,objectPose,transformObject,keyLight,goboAxis,allObjectNames,boardStart,goboStart,makeBlock,placeBlock,transformBlock,blockStart,secondPick,cameraPick } from './props'
+import { beamLayer,lampColor } from './beams'
+import {
+  activeGobos,axisMin,axisMax,clamp,dims,stageSize,direct,focus,frameOffset,fov,gelName,lightMeter,lit,measure,optics,polar,
+  rad,ratios,readAngles,sceneObject,sensorHeight,setDepth,takingCamera,type BlockMode,type LampMode,type Studio,type Vec,walls
+} from './state'
+import { maskParts,maskMap } from './mask'
 import { depthMap } from './depth'
-import { ratios,dims, type Size, type Studio, type Vec, lit, polar, gelName, readAngles, direct, fov, sensorHeight, optics, walls, focus, measure, setDepth, clamp, rad } from './state'
-import { builtIn, loadBuiltIn, fit, solid } from './subjects'
+import { builtIn, loadBuiltIn, loadModel, fit, romanColumn } from './subjects'
 import { lines, rig } from './rigs'
 
 const V=(p:Vec)=>new T.Vector3(...p)
@@ -14,15 +18,14 @@ const cubic=(t:number)=>t<.5?4*t*t*t:1-(-2*t+2)**3/2
 const frameAspect=.75
 // Compress the diagram's empty stand-to-subject distances, preserving angles.
 // The lights, taking camera, inspector and exported coordinates stay in metres.
-const diagramScale={medium:.635,small:.59,large:.86}
-const cameraScale={medium:.46,small:.76,large:.38}
+const diagramScale=.635
 function displayDistance(s:Studio,dir:T.Vector3){
-  return s.trueScale?1:cameraScale[s.subjectSize]*(1-.43*Math.max(0,dir.y)**2)
+  return s.trueScale?1:.46*(1-.43*Math.max(0,dir.y)**2)
 }
 function marker(s:Studio,pos:T.Vector3,camera=false,inverse=false){
-  const o=V(focus(s,camera))
+  const o=V(focus(s))
   const dir=pos.clone().sub(o).normalize()
-  const k=s.trueScale?1:camera?displayDistance(s,dir):diagramScale[s.subjectSize]
+  const k=s.trueScale?1:camera?displayDistance(s,dir):diagramScale
   return pos.clone().sub(o).multiplyScalar(inverse?1/k:k).add(o)
 }
 
@@ -60,7 +63,7 @@ function sweep(){
     shader.vertexShader='varying vec3 localPos;\n'+shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nlocalPos=position;')
     shader.fragmentShader='varying vec3 localPos;\n'+shader.fragmentShader.replace('#include <emissivemap_fragment>', `
       #include <emissivemap_fragment>
-      float falloff=dot(localPos.xy-vec2(-.22,.45),localPos.xy-vec2(-.22,.45));
+      float falloff=dot(localPos.xy-vec2(-.22,1.16),localPos.xy-vec2(-.22,1.16));
       float center=exp(-falloff*1.28-localPos.z*localPos.z*.07);
       float ground=exp(-dot(localPos.xz,localPos.xz)*.95);
       totalEmissiveRadiance*=.46+1.15*center+.48*ground;
@@ -82,34 +85,36 @@ function coordinates(){
   lines(g,rings,0xc2c4c6,.42);lines(g,ticks,0xc2c4c6,.48);lines(g,major,0xbdbdbd,.25)
   return g
 }
-function pad(){
-  const group=new T.Group()
-  const m=new T.MeshStandardMaterial({color:0x292929,roughness:.69,metalness:.26})
-  const base=solid(new T.CylinderGeometry(1,.998,.965,100),m);base.position.y=.4825
-  const lid=solid(new T.CylinderGeometry(.988,1,.035,100),new T.MeshStandardMaterial({color:0x41403e,roughness:.63}))
-  lid.position.y=.9825;group.add(base,lid)
-  return group
-}
 function geometry(s:Studio){
-  const d=dims[s.subjectSize]
+  const d=stageSize(s),c=takingCamera(s)
+  const meter=lightMeter(s)
+  const key=keyLight(s,meter.lights),gobos=activeGobos(s),projecting=key>=0&&gobos.length>0
+  // Keep the stock projection crisp, then widen the PCF disk as the panel approaches the lamp.
+  const travel=Math.max(axisMin,...gobos.map(k=>goboAxis(s,k)))
+  const shadowRadius=1+9*((travel-axisMin)/(axisMax-axisMin))**8
+  const props=allObjectNames.map((_,i)=>objectPose(s,i,key))
+  // Give the black sweep enough diffuse response to separate lit panes from its ambient floor.
+  const wall=new T.Color(walls[s.backdrop])
+  if(projecting&&s.backdrop==='black')wall.multiplyScalar(9)
+  const baseLuminance=d.dist**2*16*1.95
+  // SpotLight already divides intensity by distance squared. Convert the desired
+  // illuminance at the subject back to source intensity exactly once.
+  const distanceSq=props[boardStart].pos.distanceToSquared(V(focus(s)))
   return {
-    rotation:s.rotation*rad,offset:new T.Vector2(...s.compositionOffset),
-    props:s.props.map((p,i)=>({pos:propOrigin(s,i).addScaledVector(V(p.offset),d.height),size:p.on?d.height:0})),
-    wall:new T.Color(walls[s.backdrop]),z:s.subjectZ,origin:focus(s),sensor:sensorHeight(s.camera),
-    camera:V(s.camera.position),look:V(s.camera.target),focal:s.camera.focalLength,
+    rotation:s.rotation*rad,offset:new T.Vector2(...frameOffset(s,c)),
+    props,bounce:baseLuminance*meter.bounce*Math.max(.01,distanceSq),key:meter.lights[0]?.i??0,
+    wall,z:s.subjectZ,origin:focus(s),sensor:sensorHeight(c),
+    camera:V(c.position),look:V(c.target),focal:c.focalLength,exposure:(c.iso/100)*(2.8/c.aperture)**2,
     lamps:s.lights.map((l,i)=>{
       const {angle,penumbra,radius,strength:output}=optics(l,s.category)
       const strength=lit(s,i)?output:0
       // Reference exposure is calibrated per stage. The narrower grid concentrates
       // its energy in the centre of the spot. Device power values stay unmodified.
-      const baseLuminance=d.dist**2*16*2.65
-      const color=new T.Color(l.gelHex)
-      if(s.category==='led'){
-        const warm=l.kelvin<=5600
-        color.multiply(new T.Color(0xffffff).lerp(new T.Color(warm?0xffa75b:0xc4deff),Math.abs(l.kelvin-5600)/(warm?2900:900)))
-      }
-      return {pos:V(l.position),aim:V(l.target),color,angle,penumbra,radius,
-        intensity:baseLuminance*strength,wrap:l.modifier==='softbox'?.32:0,
+      const color=lampColor(l,s.category)
+      // Suppress unshadowed softbox fill only for the projecting lamp.
+      const projector=projecting&&i===key
+      return {pos:V(l.position),aim:V(l.target),color,angle,penumbra:projector?Math.min(.18,penumbra):penumbra,radius:projector?shadowRadius:radius,
+        intensity:baseLuminance*strength,wrap:l.modifier==='softbox'?(projector?.06:.32):0,
         mod:['bare','softbox','grid'].indexOf(l.modifier),enabled:l.active,amount:strength?clamp((strength*22)**.26,.24,1.15):0}
     })
   }
@@ -125,8 +130,10 @@ function blend(a:Frame,b:Frame,ms:number,intro:boolean):Frame{
   const camera=v1.applyQuaternion(new T.Quaternion().slerp(rotation,t)).multiplyScalar(distance).add(look)
   return {
     rotation:lerp(a.rotation,b.rotation),offset:a.offset.clone().lerp(b.offset,t),
-    props:b.props.map((p,i)=>({pos:a.props[i].pos.clone().lerp(p.pos,t),size:lerp(a.props[i].size,p.size)})),
-    origin:a.origin.map((v,i)=>lerp(v,b.origin[i])) as Vec,sensor:b.sensor,wall:a.wall.clone().lerp(b.wall,t),z:lerp(a.z,b.z),camera,look,focal:lerp(a.focal,b.focal),
+    bounce:lerp(a.bounce,b.bounce),key:b.key,
+    props:b.props.map((p,i)=>({pos:a.props[i].pos.clone().lerp(p.pos,t),size:lerp(a.props[i].size,p.size),
+      rotation:a.props[i].rotation.clone().slerp(p.rotation,t),pivot:lerp(a.props[i].pivot,p.pivot)})),
+    origin:a.origin.map((v,i)=>lerp(v,b.origin[i])) as Vec,sensor:lerp(a.sensor,b.sensor),wall:a.wall.clone().lerp(b.wall,t),z:lerp(a.z,b.z),camera,look,focal:lerp(a.focal,b.focal),exposure:lerp(a.exposure,b.exposure),
     lamps:b.lamps.map((l,i)=>{
       const m=a.lamps[i],enter=!m.enabled&&l.enabled,exit=m.enabled&&!l.enabled
       if(!m.enabled&&!l.enabled)return l
@@ -154,12 +161,29 @@ export class Stage {
   private editor=new T.Group()
   private guides=new T.Group()
   private wall=sweep()
-  private floorPad=pad()
+  private column=romanColumn()
   private holder=new T.Group()
-  private props=makeProps()
+  private bustProps=makeProps()
+  private modelProps=makeProps(0)
+  private props=this.bustProps
+  private mannequin?:Awaited<ReturnType<typeof loadModel>>
+  private loading?:Promise<void>
+  private poseKey=''
+  private posing=false
+  private placeholder=new T.Group()
+  private blocks:T.Group[]=[]
+  private blockMode:BlockMode='translate'
   private orbitSurface=document.getElementById('orbit')!
+  private tools=document.getElementById('sceneTools')!
+  private inspector=document.getElementById('inspector')!
+  private inset=document.getElementById('pip')!
+  private tip=document.getElementById('tip')!
   private mini={x:0,y:0,w:0,h:0}
   private rings=coordinates()
+  private orbitRing=new T.LineLoop(
+    new T.BufferGeometry().setFromPoints(new T.EllipseCurve(0,0,1,1).getPoints(128)).rotateX(Math.PI/2),
+    new T.LineBasicMaterial({color:0xff983f,transparent:true,opacity:.52,depthWrite:false}))
+  private lampMode:LampMode='orbit'
   private render:T.WebGLRenderer
   private overview=new T.PerspectiveCamera(30,1,.01,90)
   private shot=new T.PerspectiveCamera(20,frameAspect,.005,100)
@@ -167,10 +191,11 @@ export class Stage {
   private transform:TransformControls
   private handle=new T.Group()
   private lights=Array.from({length:4},()=>({spot:new T.SpotLight(),fill:new T.PointLight()}))
-  private equipment=Array.from({length:5},(_,i)=>rig(i))
+  private bounce=new T.SpotLight(0xffffff,0,0,1.35,1,2)
+  private equipment=[0,1,2,3,4,secondPick].map(rig)
   private dome=new T.HemisphereLight(0xfffdf8,0xc0c7d6,.15)
   private subject?:T.Object3D
-  private cache=new Map<Size,T.Object3D>()
+  private david=builtIn()
   private current:Frame
   private from?:Frame
   private start=0
@@ -178,7 +203,7 @@ export class Stage {
   private intro=false
   private landing?:T.Vector3
   private ambient=1
-  private pending=new Map<Size,Promise<void>>()
+  private pending:Promise<void>
   private scheduled=false
   private w=1
   private h=1
@@ -190,6 +215,8 @@ export class Stage {
   private box={x:0,y:0,w:0,h:0}
   private shadowDirty=true
   private framed=true
+  preview=()=>this.state
+  cuePoint:()=>Vec|undefined=()=>undefined
   onpick=(id:number)=>{}
   onedit=()=>{}
   onsettled=()=>{}
@@ -198,12 +225,25 @@ export class Stage {
     r.setPixelRatio(Math.min(2,window.devicePixelRatio))
     r.shadowMap.enabled=true;r.shadowMap.type=T.PCFSoftShadowMap;r.shadowMap.autoUpdate=false
     r.toneMapping=T.ACESFilmicToneMapping
-    r.setClearColor(0x111214)
+    r.setClearColor(0x0b0c0e)
     this.current=geometry(state)
-    this.scene.add(this.wall,this.holder,this.dome,this.editor,this.handle,...this.props)
+    // An aligned panel can cross the viewfinder, especially with a frontal key.
+    // Skip only its camera draw, keeping the separate Three shadow pass and
+    // overview picking intact. Manually displaced objects can still enter the shot.
+    for(const set of [this.bustProps,this.modelProps])set.forEach((group,i)=>{
+      if(i<goboStart)return
+      for(const mesh of group.children){
+        mesh.onBeforeRender=(_r,_s,camera,geo)=>{
+          if(camera===this.shot&&sceneObject(this.state,i).offset.every(n=>n===0))geo.setDrawRange(0,0)
+        }
+        mesh.onAfterRender=(_r,_s,_c,geo)=>geo.setDrawRange(0,Infinity)
+      }
+    })
+    this.overview.layers.enable(beamLayer)
+    this.scene.add(this.wall,this.holder,this.dome,this.editor,this.handle,this.bounce,this.bounce.target,...this.props)
     this.editor.add(this.guides)
-    this.holder.add(this.floorPad);this.holder.userData.pick=5
-    this.guides.add(this.rings)
+    this.holder.add(this.column);this.holder.userData.pick=5
+    this.guides.add(this.rings,this.orbitRing)
     const grid=new T.GridHelper(32,128,0x383839,0x343435)
     grid.material.transparent=true;grid.material.opacity=.5;grid.position.y=-.003
     this.guides.add(grid)
@@ -222,11 +262,11 @@ export class Stage {
     }
     this.labels=this.equipment.map((_,i)=>{
       const tag=addLabel('annotation')
-      tag.dataset.agentId=i===4?'stage-camera':'stage-light-'+'ABCD'[i]
-      tag.ariaLabel=i===4?'选择相机':'选择 '+'ABCD'[i]+' 组灯'
+      tag.dataset.agentId=i===5?'stage-camera-2':i===4?'stage-camera':'stage-light-'+'ABCD'[i]
+      tag.ariaLabel=i>=4?'选择相机 '+(i-3):'选择 '+'ABCD'[i]+' 组灯'
       tag.setAttribute('role','button');tag.tabIndex=0
       tag.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();tag.click()}}
-      tag.onclick=()=>this.onpick(i);return tag
+      tag.onclick=()=>this.onpick(this.equipment[i].root.userData.pick);return tag
     })
     this.degrees=[0,-45,-90,135,45,-135,90].map(a=>{
       const tag=addLabel('degree');tag.textContent=Math.abs(a)+'°';return tag
@@ -245,11 +285,22 @@ export class Stage {
     })
     this.transform.addEventListener('change',()=>this.invalidate())
     this.transform.addEventListener('objectChange',()=>this.drag())
-    let x=0,y=0
-    this.orbitSurface.addEventListener('pointerdown',e=>{x=e.clientX;y=e.clientY;this.isMoving=false},true)
+    let x=0,y=0,framed=false
+    this.orbitSurface.addEventListener('pointerdown',e=>{
+      framed=this.framed
+      x=e.clientX;y=e.clientY;this.isMoving=!e.isPrimary
+    },true)
     this.orbitSurface.addEventListener('pointerup',e=>{
-      if(!this.isMoving&&Math.hypot(e.clientX-x,e.clientY-y)<5)this.pick(e)
+      if(!this.isMoving&&Math.hypot(e.clientX-x,e.clientY-y)<5){
+        this.framed=framed
+        this.pick(e)
+      }
     })
+    this.pending=loadBuiltIn().then(asset=>{
+      const visible=this.subject===this.david
+      this.david=asset
+      if(visible){this.replaceSubject(undefined,false);this.invalidate()}
+    }).catch(error=>console.warn('内置模型加载失败，保留程序化模型',error))
     this.replaceSubject()
     this.resize()
     this.resetView(state.orbit)
@@ -264,28 +315,32 @@ export class Stage {
 
     if(!this.w||!this.h)return
     this.box={x:Math.round(p.left-b.left),y:Math.round(b.bottom-p.bottom),w:Math.round(p.width),h:Math.round(p.height)}
-    const x=this.box.x-9,y=this.h-this.box.y+67
-    this.layer.style.clipPath='polygon(0 0,'+x+'px 0,'+x+'px '+y+'px,100% '+y+'px,100% 100%,0 100%)'
     if(resized)this.render.setSize(this.w,this.h,false)
     const m=this.orbitSurface.getBoundingClientRect()
     this.mini={x:Math.round(m.left-b.left),y:Math.round(b.bottom-m.bottom),w:Math.round(m.width),h:Math.round(m.height)}
-    this.overview.aspect=m.width/Math.max(1,m.height)
+    this.overview.aspect=m.width&&m.height?m.width/m.height:this.w/this.h
     this.overview.updateProjectionMatrix()
-    if(resized&&this.framed)this.resetView()
+    if((resized||this.framedAspect!==this.overview.aspect)&&this.framed)this.resetView()
     this.invalidate()
   }
+  private framedAspect=1
   resetView(saved?:Studio['orbit']){
     this.landing=undefined
-    const s=dims[this.state.subjectSize].scale
-    const mobile=this.w<610
+    const s=stageSize(this.state).scale
     const real=this.state.trueScale
-    const dist=real?Math.max(4.58,6.12/this.overview.aspect):Math.max(3.46,4.51/this.overview.aspect)
+    // Leave space for the viewfinder when the controls shorten the stage.
+    const inset=this.preview().swapped
+    const narrow=!inset&&this.w<880
+    const aspect=this.framedAspect=this.overview.aspect
+    const distance=real?Math.max(narrow?7.6:6.22,6.58/aspect):Math.max(narrow?5.6:4.6,5.15/aspect)
+    const dist=(this.state.subjectMode==='model'?1.29:1)*distance
     this.framed=!saved
     this.orbit.minDistance=.5*s;this.orbit.maxDistance=13*s
-    const center=mobile?.89:real?.53:.398
-    this.orbit.target.set((mobile?.025:.079)*s,center*s,0)
-    const yaw=this.state.subjectSize==='small'?.18:.234
-    this.overview.position.set(yaw*dist*s,(center+.205*dist)*s,.96*dist*s)
+    const sheet=!inset&&this.w<580&&this.h<490
+    const center=(real?1.08:.98)+(sheet?.32*s:0)
+    this.orbit.target.set((this.state.subjectMode==='model'?.38:.22)+(sheet?.14*s:0),center,0)
+    const side=inset?.32:narrow?.29:.41
+    this.overview.position.set(-side*dist,center+.095*dist,Math.sqrt(1-side**2)*dist)
     if(saved){this.overview.position.fromArray(saved.position);this.orbit.target.fromArray(saved.target)}
     this.orbit.update();this.invalidate()
   }
@@ -293,37 +348,52 @@ export class Stage {
     const view=this.landing?this.landing.clone().add(this.orbit.target):this.overview.position
     return {position:view.toArray(),target:this.orbit.target.toArray()}
   }
-  async ready(){await this.pending.get(this.state.subjectSize)}
+  async ready(){
+    await this.pending
+    if(this.state.subjectMode==='model')await this.loading
+  }
   replaceSubject(model?:T.Object3D,refresh=true){
     this.shadowDirty=true
-    if(this.subject)this.holder.remove(this.subject)
-    const size=this.state.subjectSize,d=dims[size]
-    if(!model&&!this.cache.has(size)){
-      const placeholder=builtIn(size)
-      this.cache.set(size,placeholder)
-      if(size!=='small')this.pending.set(size,loadBuiltIn(size).then(asset=>{
-        this.cache.set(size,asset)
-        if(this.subject!==placeholder)return
-        this.holder.remove(placeholder)
-        this.subject=asset;asset.position.y=d.base
-        this.holder.add(asset)
-        this.shadowDirty=true;this.applyFrame();this.invalidate()
-      }).catch(error=>console.warn('内置模型加载失败，保留程序化模型',error)))
+    this.subject?.removeFromParent()
+    const portrait=this.state.subjectMode==='model'
+    this.column.visible=!portrait
+    this.wall.scale.set(1.95,1,1).multiplyScalar(stageSize(this.state).scale)
+    this.rings.scale.setScalar(stageSize(this.state).scale)
+    const props=portrait?this.modelProps:this.bustProps
+    if(this.props!==props){
+      this.scene.remove(...this.props);this.props=props;this.scene.add(...props)
     }
-    this.subject=model?fit(model,size):this.cache.get(size)!
-    this.subject.position.y=d.base
+    if(portrait&&!this.loading){
+      this.loading=loadModel().then(rig=>{
+        this.mannequin=rig
+        if(this.state.subjectMode==='model')this.replaceSubject()
+      }).catch(()=>{
+        this.loading=undefined
+        if(this.state.subjectMode==='model')this.onModelError()
+      })
+    }
+    this.subject=portrait?(this.mannequin?.root??this.placeholder):model?fit(model):this.david
+    if(!portrait)this.subject.position.y=dims.medium.base
+    this.poseKey='';this.posing=false
+    this.subject.rotation.y=this.current.rotation
     this.holder.add(this.subject)
-    const radius={small:.172,medium:.22,large:.354}[size]
-    this.floorPad.visible=d.base>0
-    this.floorPad.scale.set(radius,d.base||1,radius)
-    this.wall.scale.set(d.scale*.67,d.scale,d.scale);this.rings.scale.setScalar(d.scale*(size==='large'?1:.8))
-    this.scene.fog=new T.FogExp2(0x111214,.045/d.scale)
     if(refresh)this.refresh()
+  }
+  onModelError=()=>{}
+  private updatePose(animate:boolean){
+    if(!this.mannequin||this.subject!==this.mannequin.root)return
+    const key=JSON.stringify(this.state.posture)
+    if(key===this.poseKey&&!this.posing)return
+    this.mannequin.target(this.state.posture)
+    this.posing=animate&&!!this.poseKey
+    this.poseKey=key
+    if(!this.posing)this.mannequin.sample(1)
+    this.shadowDirty=true
   }
   private pick(e:PointerEvent){
     const b=this.orbitSurface.getBoundingClientRect()
     this.ray.setFromCamera(new T.Vector2((e.clientX-b.left)*2/b.width-1,1-(e.clientY-b.top)*2/b.height),this.overview)
-    for(const hit of this.ray.intersectObjects([this.holder,...this.props,...this.equipment.map(s=>s.root)])){
+    for(const hit of this.ray.intersectObjects([this.holder,...this.props,...this.blocks,...this.equipment.map(s=>s.root)])){
       let o:T.Object3D|null=hit.object,id=-1
       while(o){
         if(!o.visible||o.userData.ignore){id=-1;break}
@@ -334,47 +404,57 @@ export class Stage {
     }
     this.onpick(-1)
   }
-  select(id:number){this.selected=id;this.updateHandle();this.invalidate()}
+  select(id:number,mode:LampMode='orbit',blockMode:BlockMode='translate'){
+    this.selected=id;this.lampMode=mode;this.blockMode=blockMode;this.updateHandle();this.invalidate()
+  }
   private updateHandle(){
     if(this.transform.dragging)return
     const id=this.selected,s=this.state
-    if(id<0||!s.helpers){this.transform.detach();return}
+    this.orbitRing.visible=s.helpers&&id>=0&&(id<4||cameraPick(id))&&this.lampMode==='orbit'
+    if(this.orbitRing.visible){
+      const p=marker(s,V(cameraPick(id)?takingCamera(s).position:s.lights[id].position),cameraPick(id))
+      this.orbitRing.position.set(0,p.y,s.subjectZ)
+      this.orbitRing.scale.setScalar(Math.hypot(p.x,p.z-s.subjectZ))
+    }
+    if(id<0||!s.helpers||this.orbitRing.visible){this.transform.detach();return}
     this.transform.showX=this.transform.showY=id!==5
-    if(id>=6){
-      const i=id-6
-      this.handle.position.copy(this.props[i].position)
-      this.handle.position.y+=dims[s.subjectSize].height*[.85,.7,.25][i]
-      this.handle.quaternion.identity();this.transform.setMode('translate')
+    this.handle.scale.setScalar(1)
+    if(id>=blockStart){
+      placeBlock(this.handle,s.blocks[id-blockStart],s)
+      this.transform.setMode(this.blockMode)
+    }else if(id>=6&&!cameraPick(id)){
+      const p=this.current.props[id-6]
+      this.handle.position.copy(p.pos);this.handle.quaternion.copy(p.rotation)
+      this.transform.setMode(this.blockMode==='rotate'?'rotate':'translate')
     }else if(id===5){
-      this.handle.position.copy(V(focus(s,true)));this.handle.quaternion.identity()
+      this.handle.position.copy(V(focus(s)));this.handle.quaternion.identity()
       this.transform.setMode('translate')
     }else{
-      const q=id===4?s.camera:s.lights[id]
-      this.handle.position.copy(marker(s,V(q.position),id===4));this.handle.lookAt(V(q.target).sub(V(q.position)).add(this.handle.position))
+      const q=cameraPick(id)?takingCamera(s):s.lights[id]
+      this.handle.position.copy(marker(s,V(q.position),cameraPick(id)));this.handle.lookAt(V(q.target).sub(V(q.position)).add(this.handle.position))
       this.transform.setMode(q.autoAim?'translate':'rotate')
     }
     this.transform.attach(this.handle)
   }
   private drag(){
-    const s=this.state,id=this.selected,d=dims[s.subjectSize]
+    const s=this.state,id=this.selected,d=stageSize(s)
     if(id<0)return
-    if(id>=6){
-      const i=id-6
-      const delta=this.handle.position.clone().sub(propOrigin(s,i)).divideScalar(d.height)
-      delta.y=Math.max(0,delta.y-[.85,.7,.25][i])
-      s.props[i].offset=delta.clampScalar(-10,10).toArray()
+    if(id>=blockStart){
+      transformBlock(s.blocks[id-blockStart],this.handle,s,this.blockMode)
+    }else if(id>=6&&!cameraPick(id)){
+      transformObject(s,id-6,this.handle,this.blockMode==='rotate'?'rotate':'translate')
     }else if(id===5)setDepth(s,clamp(this.handle.position.z,-d.scale*1.02,d.scale*.85))
     else{
-      const q=id===4?s.camera:s.lights[id]
+      const q=cameraPick(id)?takingCamera(s):s.lights[id]
       if(q.autoAim){
-        const pos=marker(s,this.handle.position,id===4,true)
+        const pos=marker(s,this.handle.position,cameraPick(id),true)
         pos.y=Math.max(.05*d.scale,pos.y);pos.z=Math.max(-1.65*d.scale,pos.z)
-        q.position=pos.toArray();q.target=focus(s,id===4)
+        q.position=pos.toArray();q.target=focus(s)
       }else{
         const distance=V(q.position).distanceTo(V(q.target))
         q.target=V(q.position).addScaledVector(this.handle.getWorldDirection(new T.Vector3()),distance).toArray()
       }
-      if(id===4)s.camera.pose=null
+      if(cameraPick(id))takingCamera(s).pose=null
       else {
         const lamp=s.lights[id]
         readAngles(lamp)
@@ -384,39 +464,76 @@ export class Stage {
     s.presetId=null;this.refresh();this.onedit()
   }
   replay(saved?:Studio['orbit']){
+    this.updatePose(false)
+    this.syncBlocks()
     this.resetView(saved)
     this.landing=this.overview.position.clone().sub(this.orbit.target)
-    this.destination=geometry(this.state)
-    this.from=geometry(this.state)
+    this.destination=geometry(this.preview())
+    this.from=geometry(this.preview())
+    this.from.bounce=0
     for(const l of this.from.lamps){l.enabled=false;l.amount=l.intensity=0}
     this.intro=true;this.start=0;this.invalidate()
   }
   refresh(animate=false){
+    this.updatePose(animate)
+    this.syncBlocks()
     if(this.landing)this.overview.position.copy(this.landing).add(this.orbit.target)
     this.landing=undefined;this.intro=false;this.ambient=1
-    this.destination=geometry(this.state)
+    this.destination=geometry(this.preview())
     if(animate){this.from=this.current;this.start=performance.now()}
     else {this.from=undefined;this.current=this.destination}
     this.applyFrame();this.updateHandle();this.invalidate()
   }
+  private syncBlocks(){
+    const s=this.state
+    while(this.blocks.length>s.blocks.length){
+      this.scene.remove(this.blocks.pop()!);this.shadowDirty=true
+    }
+    s.blocks.forEach((b,i)=>{
+      let g=this.blocks[i]
+      if(g?.userData.shape!==b.shape){
+        if(g)this.scene.remove(g)
+        g=this.blocks[i]=makeBlock(b.shape)
+        g.userData={shape:b.shape,pick:blockStart+i}
+        this.scene.add(g);this.shadowDirty=true
+      }
+      const previous=g.matrix.clone()
+      placeBlock(g,b,s);g.updateMatrix()
+      if(!previous.equals(g.matrix))this.shadowDirty=true
+    })
+  }
   private applyFrame(){
-    const f=this.current,s=this.state,d=dims[s.subjectSize],scale=d.scale
+    const f=this.current,s=this.state,d=stageSize(s),scale=d.scale
     this.wall.material.color.copy(f.wall)
     if(this.holder.position.z!==f.z)this.shadowDirty=true
     this.holder.position.z=this.rings.position.z=f.z
-    if(this.holder.rotation.y!==f.rotation)this.shadowDirty=true
-    this.holder.rotation.y=f.rotation
+    if(this.subject!.rotation.y!==f.rotation)this.shadowDirty=true
+    this.subject!.rotation.y=f.rotation
     this.props.forEach((g,i)=>{
-      const {pos,size}=f.props[i]
-      if(!g.position.equals(pos)||g.scale.x!==size)this.shadowDirty=true
-      g.visible=size>0;g.position.copy(pos);g.scale.setScalar(size)
+      const {pos,size,rotation,pivot}=f.props[i]
+      const origin=new T.Vector3(0,-pivot,0).applyQuaternion(rotation).add(pos)
+      if(g.scale.x!==size||size&&(!g.position.equals(origin)||!g.quaternion.equals(rotation)))this.shadowDirty=true
+      g.visible=size>0;g.position.copy(origin);g.scale.setScalar(size);g.quaternion.copy(rotation)
+      if(i>=boardStart&&i<goboStart&&g.visible)g.userData.place(pos.y/size)
     })
+    this.bounce.position.copy(f.props[boardStart].pos)
+    this.bounce.target.position.fromArray(f.origin)
+    this.bounce.color.copy(f.lamps[f.key].color)
+    this.bounce.intensity=f.lamps[f.key].intensity>0?f.bounce:0
     this.guides.visible=s.helpers
     this.shot.fov=fov(f.focal,f.sensor)
     this.shot.position.copy(f.camera);this.shot.lookAt(f.look);this.projectShot()
-    const displayCam=marker(s,f.camera,true)
-    const k=displayDistance(s,f.camera.clone().sub(V(focus(s,true))).normalize())
-    this.equipment[4].place(displayCam,displayCam.clone().add(f.look.clone().sub(f.camera).multiplyScalar(k)),scale*(s.subjectSize==='small'?.67:.84),0,f.wall,0,0,s.helpers,2*Math.atan(Math.tan(this.shot.fov*rad*.5)/k),ratios[s.ratio],f.offset)
+    // Animate the viewfinder between cameras without moving either physical rig.
+    for(const [index,c] of [s.camera,s.secondCamera].entries()){
+      const r=this.equipment[4+index]
+      r.root.visible=!!c&&(s.pro||index===s.activeCamera)
+      if(!c)continue
+      const pos=V(c.position),display=marker(s,pos,true)
+      const k=displayDistance(s,pos.clone().sub(V(focus(s))).normalize())
+      const angle=2*Math.atan(sensorHeight(c)/(2*c.focalLength*k))
+      r.place(display,display.clone().addScaledVector(V(c.target).sub(pos),k),scale,
+        0,f.wall,0,false,s.helpers&&s.activeCamera===index,angle,ratios[s.ratio],f.offset)
+    }
     f.lamps.forEach((l,i)=>{
       const {spot,fill}=this.lights[i]
       const dirty=!spot.position.equals(l.pos)||!spot.target.position.equals(l.aim)||spot.angle!==l.angle||!spot.shadow.map||this.shadowDirty||(!spot.intensity&&l.intensity>0)
@@ -438,7 +555,7 @@ export class Stage {
       r.root.visible=l.enabled
       if(!l.enabled)return
       const pos=marker(s,l.pos)
-      r.place(pos,pos.clone().add(l.aim.clone().sub(l.pos).multiplyScalar(s.trueScale?1:diagramScale[s.subjectSize])),scale*.85,l.mod,l.color,l.amount,l.angle,s.helpers,0,0)
+      r.place(pos,pos.clone().add(l.aim.clone().sub(l.pos).multiplyScalar(s.trueScale?1:diagramScale)),scale,l.mod,l.color,l.amount,s.beams&&l.amount>0,s.helpers,0,0)
     })
   }
   private projectShot(){
@@ -447,34 +564,80 @@ export class Stage {
     this.shot.setViewOffset(ratios[this.state.ratio],1,-o.x*ratios[this.state.ratio],-o.y,ratios[this.state.ratio],1)
   }
   private annotate(){
-    const s=this.state,scale=dims[s.subjectSize].scale
-    this.layer.hidden=!s.helpers||s.swapped
+    const s=this.state,scale=stageSize(s).scale
+    const cue=document.getElementById('cue')!
+    if(!cue.hidden){
+      const point=this.cuePoint()
+      const p=point?V(point).applyAxisAngle(new T.Vector3(0,1,0),this.current.rotation)
+        .add(V(this.current.origin)).project(this.shot):null
+      const visible=p&&Math.max(Math.abs(p.x),Math.abs(p.y),Math.abs(p.z))<1
+      cue.classList.toggle('marked',!!visible)
+      if(visible){
+        const x=50*(1+p.x),y=50*(1-p.y)
+        const line=cue.querySelector('line')!
+        cue.classList.toggle('right',x>=50)
+        line.setAttribute('x1',x>=50?'80':'20')
+        line.setAttribute('x2',String(x));line.setAttribute('y2',String(y))
+        cue.style.setProperty('--x',x+'%');cue.style.setProperty('--y',y+'%')
+      }
+    }
+    this.layer.hidden=!s.helpers||this.preview().swapped
     if(this.layer.hidden)return
     const project=(pos:T.Vector3)=>{
       const p=pos.clone().project(this.overview)
       return {x:(p.x+1)*this.w/2,y:(1-p.y)*this.h/2,visible:Math.abs(p.z)<1&&Math.abs(p.x)<1&&Math.abs(p.y)<1}
     }
     const ob=V(focus(s))
+    const small=this.w<580
+    const boxes=[this.tools,this.inset,this.inspector,this.tip]
+      .filter(el=>el.offsetParent===this.layer.offsetParent)
+      .map(el=>[el.offsetLeft,el.offsetTop,el.offsetLeft+el.offsetWidth,el.offsetTop+el.offsetHeight])
+    const face=project(ob)
+    const radius=clamp(this.h*scale/this.overview.position.distanceTo(ob)*.52,24,90)
+    boxes.push([face.x-radius,face.y-radius*1.6,face.x+radius,face.y+radius])
+    const free=(x:number,y:number,w:number,h:number)=>x>3&&x+w<this.w-3&&y>3&&y+h<this.h-3&&
+      boxes.every(([left,top,right,bottom])=>x+w+3<left||x>right+3||y+h+3<top||y>bottom+3)
+    const compact=this.w<880||s.lights.filter(l=>l.active).length>2
     this.labels.forEach((tag,i)=>{
-      const cam=i===4,l=s.lights[i],r=this.equipment[i],p=project(r.head.position)
+      const cam=i>=4,l=s.lights[i],r=this.equipment[i],p=project(r.head.position)
       tag.hidden=!p.visible||!r.root.visible
       if(tag.hidden)return
       const a=cam?'':Math.abs(Math.round(measure(r.head.position.toArray(),ob.toArray()).az))
-      const isMobile=this.w<610
-      const txt=isMobile&&i!==this.selected&&!cam?'ABCD'[i]+' · '+a+'°':cam?'相机  ·  '+Math.round(this.current.focal)+'mm':'ABCD'[i]+'  ·  '+({bare:'裸灯',softbox:'柔光箱',grid:'蜂巢'}[l.modifier])+(l.gel==='none'?'':' + '+gelName(l))+'   '+a+'°'
+      const txt=small?(cam?(s.pro?'机位 '+(i-3):'相机'):'ABCD'[i]):cam?'相机'+(s.pro&&s.secondCamera?' '+(i-3):'')+' · '+Math.round((i===4?s.camera:s.secondCamera!).focalLength)+'mm':
+        compact?'ABCD'[i]+' · '+a+'°':'ABCD'[i]+'  ·  '+({bare:'裸灯',softbox:'柔光箱',grid:'蜂巢'}[l.modifier])+(l.gel==='none'?'':' + '+gelName(l))+'   '+a+'°'
       if(tag.textContent!==txt)tag.textContent=txt
-      const right=p.x>this.w*.58
-      const offset=cam?36:clamp(this.h*scale/this.overview.position.distanceTo(r.head.position)*.34,35,100)
-      tag.classList.toggle('right',right||(cam&&p.x>125))
-      const top=Math.max(p.x<250?84:34,p.y-offset)
-      tag.style.left=Math.min(p.x,top<this.h-this.box.y+67?this.box.x-22:this.w-12)+'px'
-      tag.style.top=top+'px'
-      tag.classList.toggle('selected',i===this.selected)
+      // Try the two sides of the anchor first, then stack nearby labels
+      // vertically. Never leave an invisible hit target under a panel.
+      const w=tag.offsetWidth,h=tag.offsetHeight,side=p.x>this.w/2?1:-1
+      const offset=small?12:cam?32:clamp(this.h*scale/this.overview.position.distanceTo(r.head.position)*.34,35,100)
+      let placed=false
+      for(const row of [0,1,-1,2,-2,3]){
+        for(const dir of [side,-side]){
+          const x=clamp(p.x+dir*(w/2+12)-w/2,5,this.w-w-5)
+          const y=clamp(p.y-offset-h+row*(h+5),5,this.h-h-5)
+          if(!free(x,y,w,h))continue
+          boxes.push([x,y,x+w,y+h])
+          tag.style.left=x+'px'
+          tag.style.top=y+'px'
+          const dx=p.x-x-w/2,dy=p.y-y-h/2
+          const gap=small&&!cam?12:Math.min(w/2/Math.max(.01,Math.abs(dx)),10/Math.max(.01,Math.abs(dy)))*Math.hypot(dx,dy)
+          tag.style.setProperty('--angle',Math.atan2(dy,dx)+'rad')
+          tag.style.setProperty('--gap',gap+'px')
+          tag.style.setProperty('--length',Math.max(0,Math.hypot(dx,dy)-gap-5)+'px')
+          placed=true
+          break
+        }
+        if(placed)break
+      }
+      tag.hidden=!placed
+      tag.classList.toggle('selected',r.root.userData.pick===this.selected||!!s.secondCamera&&i===4+s.activeCamera)
     })
     this.degrees.forEach((tag,i)=>{
       const a=[0,-45,-90,135,45,-135,90][i]*rad
       const p=project(new T.Vector3(.815*this.rings.scale.x*Math.sin(a),.007,.815*this.rings.scale.x*Math.cos(a)+this.current.z))
-      tag.hidden=!p.visible;tag.style.left=p.x+'px';tag.style.top=p.y+'px'
+      tag.hidden=!p.visible||!free(p.x-14,p.y-7,28,14)
+      if(!tag.hidden)boxes.push([p.x-14,p.y-7,p.x+14,p.y+7])
+      tag.style.left=p.x+'px';tag.style.top=p.y+'px'
     })
   }
   invalidate(){
@@ -483,12 +646,12 @@ export class Stage {
     requestAnimationFrame(()=>{this.scheduled=false;this.draw()})
   }
   private setPhoto(on:boolean){
-    const c=this.state.camera
     this.editor.visible=!on
-    this.render.toneMappingExposure=on?(c.iso/100)*(2.8/c.aperture)**2:1.04
-    this.wall.material.emissive.setScalar((on?.016:.029)*this.ambient)
-    this.dome.intensity=(on?.288:.36)*this.ambient
-    if(this.scene.fog instanceof T.FogExp2)this.scene.fog.density=on?0:.045/dims[this.state.subjectSize].scale
+    this.render.toneMappingExposure=on?this.current.exposure:1.04
+    const ambient=on?this.ambient*Math.min(1,this.current.lamps.reduce((sum,l)=>sum+l.amount,0)*5):this.ambient
+    this.wall.material.emissive.setScalar((on?.016:.029)*ambient)
+    this.dome.intensity=(on?.288:.36)*ambient
+    if(this.scene.fog instanceof T.FogExp2)this.scene.fog.density=on?0:.045/stageSize(this.state).scale
   }
   private draw(){
     if(this.from){
@@ -504,9 +667,14 @@ export class Stage {
           this.overview.position.copy(offset.multiplyScalar(1+1.2*k*k*k)).add(this.orbit.target)
         }
       }
+      if(this.posing){
+        this.mannequin!.sample(cubic(clamp(ms/540,0,1)))
+        this.shadowDirty=true
+        this.posing=ms<540
+      }
       this.current=done?this.destination!:blend(this.from,this.destination!,ms,this.intro)
       this.applyFrame()
-      if(done){this.from=undefined;this.landing=undefined;this.intro=false;this.onsettled()}
+      if(done){this.from=undefined;this.landing=undefined;this.intro=false;this.updateHandle();this.onsettled()}
       else this.invalidate()
     }
     this.orbit.update()
@@ -516,7 +684,7 @@ export class Stage {
       r.setViewport(box.x,box.y,box.w,box.h);r.setScissor(box.x,box.y,box.w,box.h);r.setScissorTest(true)
       this.setPhoto(photo);r.render(this.scene,photo?this.shot:this.overview)
     }
-    if(this.state.swapped){
+    if(this.preview().swapped){
       r.setScissorTest(false);r.clear()
       viewport(b,true);viewport(this.mini,false)
     }else{
@@ -530,24 +698,31 @@ export class Stage {
     await this.ready()
     while(this.from)await new Promise(requestAnimationFrame)
   }
-  capture(width:number,height:number,pass:'lighting'|'depth'|'mask'='lighting'){
+  capture(width:number,height:number,pass:'lighting'|'depth'|'mask'|'lit-mask'='lighting'){
     if(this.from)this.refresh()
-    const r=this.render,ratio=r.getPixelRatio(),out=document.createElement('canvas')
-    out.width=width;out.height=height
+    const r=this.render,ratio=r.getPixelRatio()
     try{
       r.setPixelRatio(1);r.setSize(width,height,false);r.setScissorTest(false);r.setViewport(0,0,width,height)
       this.projectShot();this.setPhoto(true)
-      if(pass==='mask')return maskMap(r,this.scene,this.shot,width,height,{
-        subject:[this.subject!],base:[this.floorPad],foreground:[this.props[1]],
-        rear:[this.props[0],this.props[2]],background:[this.wall]
-      })
+      if(pass==='mask'||pass==='lit-mask'){
+        const mode=pass==='mask'?'flat':'lit'
+        const regions:Parameters<typeof maskMap>[5]={
+          subject:[this.subject!],base:[this.column],foreground:[],rear:[],background:[this.wall]
+        }
+        const {props,blocks}=maskParts(this.preview(),mode)
+        for(const {color,index} of props)(regions[color]??=[]).push(this.props[index])
+        for(const {color,index} of blocks)(regions[color]??=[]).push(this.blocks[index])
+        return maskMap(r,this.scene,this.shot,width,height,regions,mode)
+      }
       if(pass==='depth')return depthMap(r,this.scene,this.shot,width,height)
       r.render(this.scene,this.shot)
+      const out=document.createElement('canvas')
+      out.width=width;out.height=height
       out.getContext('2d')!.drawImage(this.canvas,0,0)
+      return out
     }finally{
       r.setPixelRatio(ratio);r.setSize(this.w,this.h,false);this.draw()
     }
-    return out
   }
 }
 function meshFloor(){

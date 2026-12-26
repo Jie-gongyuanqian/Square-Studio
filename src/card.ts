@@ -1,6 +1,9 @@
 import QRCode from 'qrcode'
-import { leds,clamp,dims,focus,getPreset,lit,measure,models,mods,power,gelName,optics,focalLabel,title,type Studio } from './state'
+import { activeGobos,goboKeys,goboNames,goboTips,takingCamera,boardKeys,boardNames,boardPosition,lightMeter,rad,leds,stageSize,focus,getPreset,lit,measure,models,mods,power,gelName,optics,focalLabel,title,usesKelvin,type Studio } from './state'
+import { goboStart,objectPose } from './props'
+import { bodyYaw,modelPoses } from './poses'
 import { uri } from './protocol'
+import { encodeRecipe } from './share'
 
 type Ctx=CanvasRenderingContext2D
 const font='"Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif'
@@ -20,6 +23,20 @@ export async function qr(s:Studio,scale=9){
   await QRCode.toCanvas(result,uri(s),{errorCorrectionLevel:'H',margin:4,scale,color:{dark:'#111111',light:'#ffffff'}})
   return result
 }
+export function cardUrl(s:Studio,href=location.href){
+  return href.split('#')[0]+encodeRecipe(s)
+}
+async function recipeQr(s:Studio){
+  const link=cardUrl(s)
+  // Draw whole modules, including a four-module quiet zone, at native card resolution.
+  const options={errorCorrectionLevel:'L',margin:4} as const
+  const modules=QRCode.create(link,options).modules.size+8
+  const scale=Math.floor(330/modules)
+  if(scale<2)throw Error('配方过长')
+  const canvas=document.createElement('canvas')
+  await QRCode.toCanvas(canvas,link,{...options,scale,color:{dark:'#111111',light:'#ffffff'}})
+  return canvas
+}
 function text(c:Ctx,label:string,x:number,y:number,size:number,color='#eee',weight=400,align:CanvasTextAlign='left',max=1200){
   c.fillStyle=color;c.textAlign=align;c.font=weight+' '+size+'px '+font;c.fillText(label,x,y,max)
 }
@@ -31,7 +48,7 @@ function line(c:Ctx,x:number,y:number,tx:number,ty:number,color='#363636',width=
   c.beginPath();c.moveTo(x,y);c.lineTo(tx,ty);c.lineWidth=width;c.strokeStyle=color;c.stroke()
 }
 export function watermark(photo:HTMLCanvasElement,s:Studio){
-  const c=photo.getContext('2d')!,w=photo.width,h=photo.height,cam=s.camera
+  const c=photo.getContext('2d')!,w=photo.width,h=photo.height,cam=takingCamera(s)
   const fade=c.createLinearGradient(0,h-139,0,h)
   fade.addColorStop(0,'#00000000');fade.addColorStop(1,'#000000cf')
   c.fillStyle=fade;c.fillRect(0,h-139,w,139)
@@ -46,22 +63,36 @@ export function watermark(photo:HTMLCanvasElement,s:Studio){
   c.restore()
   return photo
 }
+const accent='#ffad64'
 function diagram(c:Ctx,s:Studio){
   c.save();c.translate(0,928);c.beginPath();c.rect(0,0,600,672);c.clip()
-  for(let x=0;x<=600;x+=48)line(c,x,0,x,672,'#232323')
-  for(let y=0;y<672;y+=48)line(c,0,y,600,y,'#232323')
-  c.lineWidth=2;c.strokeStyle='#777';c.fillStyle='#2a2a2a'
-  c.beginPath();c.moveTo(62,94);c.quadraticCurveTo(300,-5,538,94);c.lineTo(531,110);c.quadraticCurveTo(300,13,69,110);c.closePath();c.fill();c.stroke()
-  const o=focus(s),cx=300,cy=321
+  const portrait=s.subjectMode==='model'
+  const o=focus(s),cx=300,cy=340
+  text(c,portrait?'站位 · 机位 · 光位':'俯视布光图',42,50,23,'#eee',550)
+  text(c,portrait?'俯视  /  正前方 0° ↓':'正前方  0° ↓',558,49,17,'#aaa',400,'right')
+  c.lineWidth=1
+  for(const r of [65,124,178,238]){
+    c.beginPath();c.arc(cx,cy,r,0,2*Math.PI);c.strokeStyle='#343537';c.stroke()
+  }
+  line(c,42,cy,558,cy,'#343537');line(c,cx,80,cx,600,'#343537')
   const enabled=s.lights.map((l,i)=>({...l,i})).filter(l=>lit(s,l.i))
-  const cam=s.camera
-  const span=Math.max(dims[s.subjectSize].dist*.8,...enabled.map(l=>Math.hypot(l.position[0],l.position[2]-o[2])))
+  const cam=takingCamera(s)
+  const boards=boardKeys.filter(k=>s.boards[k].on).map(key=>({key,position:boardPosition(s,key)}))
+  const panels=activeGobos(s).map(key=>{
+    const {pos,rotation}=objectPose(s,goboStart+goboKeys.indexOf(key))
+    const normal=pos.clone().set(0,0,1).applyQuaternion(rotation)
+    return {key,position:pos.toArray(),angle:Math.atan2(normal.z,normal.x)}
+  })
+  const span=Math.max(stageSize(s).dist*.8,...[...enabled,...boards,...panels].map(l=>Math.hypot(l.position[0],l.position[2]-o[2])))
   const scale=178/span
   const lights=enabled.map(l=>{
     const [x,,z]=l.position,[tx,,tz]=l.target
     const a=Math.atan2(tz-z,tx-x)
     const u=cx+x*scale,v=cy+(z-o[2])*scale
     const color=l.gelHex,isSoft=l.modifier==='softbox'
+    const bearing=Math.atan2(v-cy,u-cx)
+    c.beginPath();c.arc(cx,cy,Math.hypot(u-cx,v-cy),bearing-.35,bearing+.35)
+    c.lineWidth=2;c.strokeStyle=color+'90';c.stroke()
     const r=l.modifier==='grid'?43:isSoft?93:Math.min(146,152*optics(l,s.category).angle),front=isSoft?34:12
     c.save();c.translate(u,v);c.rotate(a)
     const len=Math.min(240,Math.max(95,Math.hypot(tx-x,tz-z)*scale+20))
@@ -83,93 +114,147 @@ function diagram(c:Ctx,s:Studio){
     }
     c.restore()
   }
-  c.save();c.translate(cx,cy)
-  if(s.subjectSize==='small'){
-    rect(c,-30,-18,60,36,8,'#161616','#aaa');rect(c,-12,-12,24,24,12,'#252525','#aaa')
-  }else{
-    rect(c,-37,-8,74,16,8,'#191919','#aaa')
-    c.beginPath();c.moveTo(-7,27);c.lineTo(0,39);c.lineTo(7,27);c.stroke()
-    rect(c,-30,-30,60,60,30,'#181818','#aaa')
-  }
-  const subject=s.assets?'导入模型':{small:'静物',medium:'胸像',large:'全身'}[s.subjectSize]
-  text(c,subject,0,67,19,'#aaa',400,'center')
+  c.save();c.translate(cx,cy);c.rotate(-(s.rotation+(portrait?bodyYaw(s.posture):0))*rad)
+
+  rect(c,-37,-8,74,16,8,'#191919','#aaa')
+  rect(c,-30,-30,60,60,30,'#181818','#aaa')
+  line(c,0,18,0,47,accent,3);line(c,-7,39,0,48,accent,3);line(c,7,39,0,48,accent,3)
   c.restore()
-  const az=measure(cam.position,o).az*Math.PI/180,top=cam.pose==='top'
-  const X=cx+Math.sin(az)*192,Y=top?551:cy+Math.cos(az)*222
+  text(c,portrait?'模特':'主体',cx,cy+74,18,'#ccc',400,'center')
+  const az=measure(cam.position,o).az*rad,top=cam.pose==='top'
+  const X=cx+Math.sin(az)*238,Y=cy+Math.cos(az)*238
   c.save();c.translate(X,Y);c.rotate(-az)
   rect(c,-18,-40,36,36,3,'#222','#aaa');rect(c,-20,-25,40,8,2,'#222','#aaa')
   rect(c,-35,-8,70,35,6,'#222','#aaa');rect(c,-16,2,30,15,2,'#191919','#aaa')
   rect(c,21,-3,8,8,4,'#777')
   c.restore()
-  text(c,(top?'顶拍':'相机')+'  '+focalLabel(cam),X,Y+61,19,'#bcbcbc',400,'center')
-  const taken=[[cx,cy-35,cx+48,cy+76],[X-52,Y-49,X+52,Y+68]]
-  for(const light of lights){
-    const {i,modifier,gel,position,u,v,color}=light
-    const name='ABCD'[i]+' · '+mods[modifier]+(gel==='none'?'':' + '+gelName(light))
-    const angle=Math.abs(Math.round(measure(position,o).az))+'°'
-    const w=136,h=55
-    const left=u<cx,above=v<cy
-    const choices=[[0,above?-78:76],[left?-99:99,0],[0,above?82:-80],[-100,0],[100,0],[0,-123],[0,121]]
-    let x=u,y=v
-    for(const [dx,dy] of choices){
-      x=clamp(u+dx,82,518);y=clamp(v+dy,38,632)
-      if(!taken.some(([a,b,r,t])=>x+w/2>a&&x-w/2<r&&y+h/2>b&&y-h/2<t)&&
-        !lights.some(l=>Math.abs(l.u-x)<86&&Math.abs(l.v-y)<53))break
-    }
-    taken.push([x-w/2,y-h/2,x+w/2,y+h/2])
-    c.save();c.shadowColor='#000';c.shadowBlur=6
-    text(c,name,x,y,19,color,500,'center',154);text(c,angle,x,y+25,18,color,400,'center')
+  const angle=measure(cam.position,cam.target).el
+  const label=portrait?[(angle<-4?'蹲低':angle>4?'俯拍':'平拍')+' '+cam.position[1].toFixed(2)+'m',cam.focalLength+'mm'].join(' · '):
+    (top?'顶拍':'相机')+(s.secondCamera?' '+(s.activeCamera+1):'')
+  const labelX=Math.max(112,Math.min(488,X))
+  text(c,label,labelX,Y+61,19,'#bcbcbc',400,'center')
+  const taken=[[cx-54,cy-58,cx+54,cy+80],[X-43,Y-45,X+43,Y+68]]
+  if(portrait)taken.push([labelX-103,Y+38,labelX+103,Y+70])
+  const labels:{u:number;v:number;name:string;color:string;letter?:string}[]=[]
+  for(const {key,position:[px,,pz]} of boards){
+    const u=cx+px*scale,v=cy+(pz-o[2])*scale,color=key==='reflector'?'#fff':'#080808'
+    c.save();c.translate(u,v);c.rotate(Math.atan2(cy-v,cx-u))
+    rect(c,-6,-32,12,64,3,color,'#bcbcbc')
+    line(c,8,0,27,0,accent,2);line(c,21,-5,27,0,accent,2);line(c,21,5,27,0,accent,2)
     c.restore()
+    taken.push([u-32,v-32,u+32,v+32])
+    labels.push({u,v,name:boardNames[key],color})
+  }
+  for(const {key,position:[px,,pz],angle} of panels){
+    const u=cx+px*scale,v=cy+(pz-o[2])*scale
+    c.save();c.translate(u,v);c.rotate(angle)
+    for(const y of [-25,4])rect(c,-4,y,8,21,2,'#27282b',accent)
+    c.restore()
+    taken.push([u-25,v-25,u+25,v+25])
+    labels.push({u,v,name:goboNames[key],color:accent})
+  }
+  for(const {u,v,color,i,modifier} of lights){
+    taken.push([u-39,v-39,u+39,v+39])
+    labels.push({u,v,color,letter:'ABCD'[i],name:mods[modifier]})
+  }
+  // Find a free label box near each anchor, including stacked and overhead lights.
+  for(const {u,v,name,color,letter} of labels){
+    let x=0,y=0,best=Infinity
+    for(let j=92;j<=638;j+=12)for(let i=82;i<=518;i+=12){
+      const cost=(i-u)**2+(j-v)**2
+      if(cost>=best||taken.some(([l,t,r,b])=>i+65>l&&i-65<r&&j+24>t&&j-24<b))continue
+      x=i;y=j;best=cost
+    }
+    taken.push([x-65,y-24,x+65,y+24])
+    line(c,u,v,x,y,'#aaa')
+    rect(c,x-61,y-20,122,40,20,'#222326','#494a4d')
+    if(letter){
+      rect(c,x-57,y-16,32,32,16,accent)
+      text(c,letter,x-41,y+7,20,'#171717',700,'center')
+    }
+    rect(c,x+(letter?-19:-50),y-5,10,10,5,color,'#888')
+    text(c,name,x+(letter?-2:-31),y+7,18,'#eee',500,'left',letter?56:83)
   }
   c.restore()
 }
-export async function card(photo:HTMLCanvasElement,s:Studio){
+function cardBase(photo:HTMLCanvasElement){
   const out=document.createElement('canvas');out.width=1200;out.height=1600
   const c=out.getContext('2d')!
-  c.fillStyle='#141414';c.fillRect(0,0,1200,1600)
-  const k=Math.min(1200/photo.width,928/photo.height)
-  c.drawImage(watermark(photo,s),(1200-photo.width*k)/2,(928-photo.height*k)/2,photo.width*k,photo.height*k)
-  diagram(c,s);line(c,0,928,1200,928,'#414141');line(c,600,928,600,1600,'#393939')
-  let y=989
+  c.fillStyle='#151618';c.fillRect(0,0,1200,1600)
+  // Preserve the entire frame, using a subdued extension for portrait margins.
+  const fit=Math.min(1200/photo.width,800/photo.height),cover=Math.max(1200/photo.width,800/photo.height)
+  c.save();c.beginPath();c.rect(0,0,1200,800);c.clip()
+  c.filter='blur(42px) brightness(48%)'
+  c.drawImage(photo,600-photo.width*cover/2,400-photo.height*cover/2,photo.width*cover,photo.height*cover)
+  c.restore()
+  c.drawImage(photo,600-photo.width*fit/2,400-photo.height*fit/2,photo.width*fit,photo.height*fit)
+  line(c,0,928,1200,928,'#414141');line(c,600,928,600,1600,'#393939')
+  return {out,c}
+}
+export async function card(photo:HTMLCanvasElement,s:Studio){
+  const {out,c}=cardBase(photo)
+  const cam=takingCamera(s),meter=lightMeter(s)
+  text(c,title(s),42,856,38,'#fff',650,'left',720)
+  const subject=s.subjectMode==='model'?modelPoses[s.posture.id].name:s.assets?'导入模型':'大卫胸像'
+  text(c,[subject,s.ratio,focalLabel(cam),'f/'+cam.aperture,'ISO '+cam.iso].join('   ·   '),44,898,22,'#bfc1c5')
+  rect(c,792,835,366,58,29,'#382a20','#795032')
+  text(c,'光比  '+meter.label,975,873,26,accent,550,'center',332)
+  diagram(c,s)
+  const led=s.category==='led'
+  text(c,led?'常亮灯参数':'闪光灯参数',640,978,23,'#eee',550)
+  text(c,'SQUARE STUDIO',1158,978,17,'#aaa',500,'right')
+  let y=1020
   s.lights.forEach((l,i)=>{
-    if(!l.active)return
-    const on=lit(s,i)
-    rect(c,646,y-26,43,34,17,on?'#ff7a00':'#555')
-    text(c,'ABCD'[i],668,y,22,'#151515',650,'center')
-    const m=mods[l.modifier]+(l.gel==='none'?'':' + '+gelName(l))
-    const model=models[l.model],pos=measure(l.position,focus(s))
-    const led=s.category==='led'
-    text(c,(led?leds[l.led].name:model.short)+'  ·  '+m,704,y,22,on?'#f4f4f4':'#888',500,'left',320)
-    text(c,on?(led?Math.round(l.brightness)+'%':power(l.evSteps)):'OFF',1154,y,22,on?'#ffab64':'#888',500,'right',116)
-    text(c,(led?leds[l.led].watts+'W    '+l.kelvin+'K':'GN '+model.gn+'    '+l.zoomMm+'mm')+'    方位 '+Math.round(pos.az)+'°    仰角 '+Math.round(pos.el)+'°    '+pos.dist.toFixed(2)+' m',704,y+30,18,'#aaa',400,'left',450)
-    y+=80
+    if(!lit(s,i))return
+    rect(c,640,y-24,36,36,18,accent)
+    text(c,'ABCD'[i],658,y+2,22,'#151515',650,'center')
+    const pos=measure(l.position,focus(s))
+    const output=led?leds[l.led].watts+' W'+(usesKelvin(l,s.category)?'  ·  '+l.kelvin+' K':''):'GN '+models[l.model].gn+'  ·  '+l.zoomMm+' mm'
+    const gel=l.gel==='none'?'':'  ·  '+gelName(l)
+    text(c,mods[l.modifier]+'  ·  '+output+gel,692,y,21,'#eee',500,'left',345)
+    text(c,led?Math.round(l.brightness)+'%':power(l.evSteps),1158,y,22,accent,550,'right',112)
+    text(c,'方位 '+Math.round(pos.az)+'°     仰角 '+Math.round(pos.el)+'°     灯距 '+pos.dist.toFixed(2)+' m',692,y+30,19,'#bcbec1')
+    y+=54
   })
-  let tip=getPreset(s)?.tip
-  if(!tip){
-    const first=s.lights.findIndex((_,i)=>lit(s,i))
-    if(first<0)tip='灯组已关闭，仅保留影棚环境光'
-    else{
-      const m=measure(s.lights[first].position,focus(s))
-      tip='ABCD'[first]+' 组方位 '+Math.round(m.az)+'°，仰角 '+Math.round(m.el)+'°，距主体 '+m.dist.toFixed(2)+' m'
+  const code=await recipeQr(s).catch(()=>null)
+  const x=1158-(code?.width??250)
+  if(code){
+    c.drawImage(code,x,1552-code.width)
+    text(c,'扫码在网页复现同款布光',x+code.width/2,1582,18,'#eee',500,'center',code.width)
+  }else{
+    text(c,s.assets?'含本地模型':'配方过长，无法生成网页码',1158,1496,18,'#ccc',400,'right')
+    text(c,'请用完整 JSON 复现布光',1158,1532,19,'#eee',500,'right')
+  }
+  const tip=!s.lights.some((_,i)=>lit(s,i))?'灯组已关闭，仅保留影棚环境光。':
+    !meter.lights.length?'没有正面光源，观察轮廓和背景的明暗变化。':
+    getPreset(s)?.tip??('主光为 '+'ABCD'[meter.lights[0].i]+' 组。'+(s.boards.reflector.on?'白反光板越靠近主体，暗部越亮。':'移动灯位，观察明暗交界的变化。'))
+  const panels=activeGobos(s)
+  y=panels.length?y+18:1300
+  text(c,'布光要点',640,y,21,accent,550)
+  // Use the full row above the QR code, then wrap in the narrower left column.
+  const width=()=>y<1542-(code?.width??100)?518:x-665
+  const dense=panels.length>=3
+  // Reserve a name and up to two hint lines per panel, plus the scene tip.
+  const step=Math.min(panels.length?26:30,Math.floor((1550-y-4)/(4+3*panels.length)))
+  const size=Math.min(dense?15:19,step-1)
+  function paragraph(value:string){
+    c.font=size+'px '+font
+    let run=''
+    for(const char of value){
+      if(c.measureText(run+char).width>width()){text(c,run,640,y,size,'#cbcbcb');run='';y+=step}
+      run+=char
     }
+    text(c,run,640,y,size,'#cbcbcb')
+    y+=step
   }
-  // Keep the notes clear of the QR quiet zone, including four-light cards.
-  line(c,646,y-18,1154,y-18,'#373737')
-  text(c,'拍摄参数',646,1492,18,'#999')
-  text(c,s.camera.sensorFormat+'   '+s.camera.focalLength+'mm',646,1526,21,'#ddd',500)
-  text(c,'f/'+s.camera.aperture+'   ISO '+s.camera.iso,646,1557,21,'#ddd',500)
-  y+=18
-  c.font='20px '+font
-  let run=''
-  for(const char of tip){
-    if(c.measureText(run+char).width>(y>1280?235:510)){text(c,run,646,y,20,'#b5b5b5');run='';y+=33}
-    run+=char
+  y+=panels.length?step+4:40
+  paragraph(tip)
+  for(const k of panels){
+    if(!dense)y+=7
+    text(c,goboNames[k],640,y,size,accent,550)
+    y+=step
+    paragraph(goboTips[k])
   }
-  text(c,run,646,y,20,'#b5b5b5')
-  text(c,'功率仅供参考，请按现场测光调整',646,y+36,16,'#888',400,'left',235)
-  const code=await qr(s,4),sz=code.width,x=1154-sz,top=1528-sz
-  rect(c,x-3,top-3,sz+6,sz+6,12,'#fff')
-  c.drawImage(code,x,top)
-  text(c,'Square App 扫码导入预设',x+sz/2,1566,17,'#aaa',400,'center')
+  text(c,'光比为估算值，请按现场测光调整',640,1574,16,'#999',400,'left',x-665)
   return out
 }

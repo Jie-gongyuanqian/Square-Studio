@@ -1,4 +1,3 @@
-import { modelHeight, posture, type Posture } from './poses'
 import { nextBlockColor } from './colors'
 
 export const subjectSizes = ['medium','small','large'] as const // Historical inputs only
@@ -126,8 +125,6 @@ export const fov=(mm:number,height:number)=>2*Math.atan(height/(2*mm))/rad
 export const focalLabel=(c:Camera)=>c.focalLength+'mm'+(c.sensorFormat==='APS-C'?' (等效 '+Math.round(c.focalLength*1.5)+'mm)':'')
 export const roles = ['未标注','主光','轮廓','辅光','背景']
 export const dims = {
-  full:{height:modelHeight,base:0,dist:2.15,focus:1.05,cam:3.08,scale:1.35},
-  half:{height:modelHeight,base:0,dist:1.85,focus:1.32,cam:3.34,scale:1.35},
   medium:{height:.50,base:.85,dist:1.50,focus:1.16,cam:2.36,scale:1}
 }
 export const rad = Math.PI/180
@@ -137,7 +134,6 @@ export interface Light {
   modifier:Modifier; gel:Gel; gelHex:string; zoomMm:number; pitch:number; yaw:number; position:Vec; target:Vec; autoAim:boolean
 }
 export interface Camera {
-  framing?:'full'|'half'
   sensorFormat:'FF'|'APS-C'; focalLength:number; aperture:number; iso:number; position:Vec; target:Vec; pose:Pose|null; autoAim:boolean
 }
 export type Asset = {name:string; data:string}
@@ -146,7 +142,7 @@ export interface Studio {
   rotation:number; compositionOffset:[number,number]; props:Prop[]
   beams:boolean; boards:Record<Board,Prop>; gobos:Record<Gobo,GoboProp>
   blocks:WhiteboxBlock[]; secondCamera:Camera|null; activeCamera:0|1
-  subjectMode:'bust'|'model'; posture:Posture
+  subjectMode:'bust'
   subjectSize:'medium'; subjectZ:number; backdrop:Wall; presetId:string|null
   camera:Camera; lights:Light[]; step:number; hss:boolean; ch:number; id:number
   assets?: Asset[]; orbit?: {position:Vec;target:Vec}; solo:number|null; helpers:boolean; trueScale:boolean
@@ -198,12 +194,11 @@ export const count=(s:Studio)=>s.lights.filter(l=>l.active).length
 export const lit=(s:Studio,i:number)=>s.lights[i].active && (s.category!=='led'||s.lights[i].brightness>0) && (s.solo===null?s.lights[i].on:s.solo===i)
 export const title=(s:Studio)=>getPreset(s)?.name??'自由布光'
 export const power=(ev:number)=>'1/'+2**Math.ceil(ev/10)+(ev%10?'+0.'+(10-ev%10):'')
-export const stageSize=(s:Studio,c=takingCamera(s))=>s.subjectMode==='model'?dims[c.framing??'full']:dims.medium
-export const focus=(s:Studio,c=takingCamera(s)):Vec=>[0,stageSize(s,c).focus,s.subjectZ]
+export const stageSize=(_s:Studio)=>dims.medium
+export const focus=(s:Studio):Vec=>[0,dims.medium.focus,s.subjectZ]
 // Shift the frame down from eye level to include the capital without tilting the camera.
 export function frameOffset(s:Studio,c:Camera):[number,number]{
   const [x,y]=s.compositionOffset
-  if(s.subjectMode==='model')return [x,y-(c.framing==='half'?.025:.09)]
   const {el}=measure(c.position,c.target)
   return [x,y-.13*Math.cos(el*rad)]
 }
@@ -363,16 +358,14 @@ export function addSecondCamera(s:Studio){
   if(!s.secondCamera){
     const target=focus(s),az=s.camera.position[0]>0?-35:35
     s.secondCamera={...s.camera,target,position:polar(target,az,6,stageSize(s).cam),
-      autoAim:true,focalLength:s.subjectMode==='model'?s.camera.focalLength:50,pose:null}
+      autoAim:true,focalLength:50,pose:null}
   }
   switchCamera(s,1)
   return s.secondCamera
 }
 export function switchCamera(s:Studio,index:0|1){
   if(index!==0&&(index!==1||!s.secondCamera))return false
-  const before=stageSize(s)
   s.activeCamera=index
-  adaptLights(s,before)
   return true
 }
 export function removeSecondCamera(s:Studio){
@@ -387,49 +380,13 @@ export function orbitCamera(s:Studio,change:Partial<ReturnType<typeof measure>>)
   c.position=p;c.pose=null
 }
 export function setPose(s:Studio,pose:Pose,c=takingCamera(s)) {
-  const o=focus(s,c), d=stageSize(s,c)
+  const o=focus(s), d=stageSize(s)
   const az=c===s.secondCamera?measure(c.position,o).az:0
   // A third-line composition needs room on the near shoulder, especially at 9:16.
-  const margin=s.subjectMode==='bust'&&s.presetId==='short45'&&c===s.camera?1.33:1
-  const distance=d.cam*(s.subjectMode==='model'?c.focalLength/(c.framing==='half'?85:35):1)*24/sensorHeight(c)*margin*Math.max(1,.63/ratios[s.ratio])
+  const margin=s.presetId==='short45'&&c===s.camera?1.33:1
+  const distance=d.cam*24/sensorHeight(c)*margin*Math.max(1,.63/ratios[s.ratio])
   Object.assign(c,{target:o,position:polar(o,az,{level:0,high:20,low:-10,top:89.98}[pose],distance),pose,autoAim:true})
   c.position[1]=Math.max(.07*d.scale,c.position[1])
-}
-function adaptLights(s:Studio,previous:typeof dims.medium,previousZ=s.subjectZ){
-  const d=stageSize(s)
-  if(previous===d)return
-  for(const l of s.lights){
-    const backdrop=!l.autoAim&&Math.abs(l.target[2]+1.68*previous.scale)<1e-6
-    if(!l.autoAim&&!backdrop)continue
-    const {az,el,dist}=measure(l.position,[0,previous.focus,previousZ])
-    l.position=polar(focus(s),az,el,dist*d.dist/previous.dist)
-    l.position[1]=Math.max(.2,l.position[1])
-    if(backdrop){l.target=[0,d.focus,-1.68*d.scale];readAngles(l)}
-    else aim(s,l)
-  }
-}
-export function setFraming(s:Studio,framing:'full'|'half',focal=framing==='half'?85:35){
-  const c=takingCamera(s),previous=stageSize(s)
-  c.framing=framing;c.focalLength=focal
-  setPose(s,c.pose??'level')
-  adaptLights(s,previous)
-  s.compositionOffset[1]=0
-}
-export function setSubject(s:Studio,mode:Studio['subjectMode']){
-  if(s.subjectMode===mode)return
-  const before=stageSize(s),previousZ=s.subjectZ
-  s.subjectMode=mode
-  s.subjectZ*=stageSize(s).scale/before.scale
-  delete s.assets
-  s.rotation=0;s.compositionOffset=[0,0]
-  for(const c of [s.camera,s.secondCamera]){
-    if(!c)continue
-    if(mode==='model')c.framing='full'
-    else delete c.framing
-    c.focalLength=mode==='model'?35:85
-    setPose(s,'level',c)
-  }
-  adaptLights(s,before,previousZ)
 }
 export function apply(s:Studio,p:Preset) {
   const d=stageSize(s)
@@ -446,7 +403,7 @@ export function apply(s:Studio,p:Preset) {
     s.gobos[key]={on:true,offset:[0,0,0],rotation:[0,0,roll*rad],axis}
     s.boards.reflector.on=!!reflector
   }
-  s.camera.focalLength=s.subjectMode==='model'&&s.camera.framing!=='half'?35:85
+  s.camera.focalLength=85
   setPose(s,'level',s.camera)
   s.lights=[0,1,2,3].map(i=>{
     const [az,el,modifier,evSteps,gel='none',role=1,zoomMm=28,distanceScale=1]=p.lamps[i]??four[i]
@@ -460,7 +417,7 @@ export function apply(s:Studio,p:Preset) {
   })
 }
 export function initial():Studio {
-  const s:Studio={subjectMode:'bust',posture:posture(),category:'led',pro:false,swapped:true,ratio:'3:4',guide:'none',compositionOffset:[0,0],props:[],rotation:0,subjectSize:'medium',subjectZ:0,backdrop:'black',presetId:null,
+  const s:Studio={subjectMode:'bust',category:'led',pro:false,swapped:true,ratio:'3:4',guide:'none',compositionOffset:[0,0],props:[],rotation:0,subjectSize:'medium',subjectZ:0,backdrop:'black',presetId:null,
     blocks:[],secondCamera:null,activeCamera:0,gobos:newGobos(),
     camera:{sensorFormat:'FF',focalLength:85,aperture:2.8,iso:100,position:[0,0,0],target:[0,0,0],pose:'level',autoAim:true},
     lights:[],step:3,hss:false,ch:11,id:7,solo:null,helpers:true,trueScale:true,boards:newBoards(),beams:true}
@@ -469,7 +426,7 @@ export function initial():Studio {
 export function setDepth(s:Studio,z:number) {
   const delta=z-s.subjectZ
   s.subjectZ=z
-  for(const c of [s.camera,s.secondCamera])if(c?.autoAim){c.position[2]+=delta;c.target=focus(s,c)}
+  for(const c of [s.camera,s.secondCamera])if(c?.autoAim){c.position[2]+=delta;c.target=focus(s)}
   for(const l of s.lights)if(l.autoAim)aim(s,l)
 }
 export function explanation(s:Studio,i:number) {

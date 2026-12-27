@@ -3,7 +3,7 @@ import { labelControls } from './controls'
 
 export type Sheet='presets'|'light'|'camera'|'objects'|'demo'|'pose'
 export const phone=matchMedia('(max-width:767px)')
-const titles={presets:'人像布光预设',light:'灯光',camera:'相机',objects:'物件',demo:'逐灯布光演示',pose:'主体转角与姿势'}
+const titles={presets:'人像布光预设',light:'灯光',camera:'相机',objects:'物件',demo:'逐灯布光演示',pose:'主体转角'}
 
 export function showSheet(tab?:Sheet){
   const nav=$('#bottomNav'),content=$('#sheetContent'),player=$('#demo')

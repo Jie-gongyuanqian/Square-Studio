@@ -1,7 +1,6 @@
 import QRCode from 'qrcode'
 import { activeGobos,goboKeys,goboNames,goboTips,takingCamera,boardKeys,boardNames,boardPosition,lightMeter,rad,leds,stageSize,focus,getPreset,lit,measure,models,mods,power,gelName,optics,focalLabel,title,usesKelvin,type Studio } from './state'
 import { goboStart,objectPose } from './props'
-import { bodyYaw,modelPoses } from './poses'
 import { uri } from './protocol'
 import { encodeRecipe } from './share'
 
@@ -66,10 +65,9 @@ export function watermark(photo:HTMLCanvasElement,s:Studio){
 const accent='#ffad64'
 function diagram(c:Ctx,s:Studio){
   c.save();c.translate(0,928);c.beginPath();c.rect(0,0,600,672);c.clip()
-  const portrait=s.subjectMode==='model'
   const o=focus(s),cx=300,cy=340
-  text(c,portrait?'站位 · 机位 · 光位':'俯视布光图',42,50,23,'#eee',550)
-  text(c,portrait?'俯视  /  正前方 0° ↓':'正前方  0° ↓',558,49,17,'#aaa',400,'right')
+  text(c,'俯视布光图',42,50,23,'#eee',550)
+  text(c,'正前方  0° ↓',558,49,17,'#aaa',400,'right')
   c.lineWidth=1
   for(const r of [65,124,178,238]){
     c.beginPath();c.arc(cx,cy,r,0,2*Math.PI);c.strokeStyle='#343537';c.stroke()
@@ -114,13 +112,13 @@ function diagram(c:Ctx,s:Studio){
     }
     c.restore()
   }
-  c.save();c.translate(cx,cy);c.rotate(-(s.rotation+(portrait?bodyYaw(s.posture):0))*rad)
+  c.save();c.translate(cx,cy);c.rotate(-s.rotation*rad)
 
   rect(c,-37,-8,74,16,8,'#191919','#aaa')
   rect(c,-30,-30,60,60,30,'#181818','#aaa')
   line(c,0,18,0,47,accent,3);line(c,-7,39,0,48,accent,3);line(c,7,39,0,48,accent,3)
   c.restore()
-  text(c,portrait?'模特':'主体',cx,cy+74,18,'#ccc',400,'center')
+  text(c,'主体',cx,cy+74,18,'#ccc',400,'center')
   const az=measure(cam.position,o).az*rad,top=cam.pose==='top'
   const X=cx+Math.sin(az)*238,Y=cy+Math.cos(az)*238
   c.save();c.translate(X,Y);c.rotate(-az)
@@ -128,13 +126,10 @@ function diagram(c:Ctx,s:Studio){
   rect(c,-35,-8,70,35,6,'#222','#aaa');rect(c,-16,2,30,15,2,'#191919','#aaa')
   rect(c,21,-3,8,8,4,'#777')
   c.restore()
-  const angle=measure(cam.position,cam.target).el
-  const label=portrait?[(angle<-4?'蹲低':angle>4?'俯拍':'平拍')+' '+cam.position[1].toFixed(2)+'m',cam.focalLength+'mm'].join(' · '):
-    (top?'顶拍':'相机')+(s.secondCamera?' '+(s.activeCamera+1):'')
+  const label=(top?'顶拍':'相机')+(s.secondCamera?' '+(s.activeCamera+1):'')
   const labelX=Math.max(112,Math.min(488,X))
   text(c,label,labelX,Y+61,19,'#bcbcbc',400,'center')
   const taken=[[cx-54,cy-58,cx+54,cy+80],[X-43,Y-45,X+43,Y+68]]
-  if(portrait)taken.push([labelX-103,Y+38,labelX+103,Y+70])
   const labels:{u:number;v:number;name:string;color:string;letter?:string}[]=[]
   for(const {key,position:[px,,pz]} of boards){
     const u=cx+px*scale,v=cy+(pz-o[2])*scale,color=key==='reflector'?'#fff':'#080808'
@@ -195,7 +190,7 @@ export async function card(photo:HTMLCanvasElement,s:Studio){
   const {out,c}=cardBase(photo)
   const cam=takingCamera(s),meter=lightMeter(s)
   text(c,title(s),42,856,38,'#fff',650,'left',720)
-  const subject=s.subjectMode==='model'?modelPoses[s.posture.id].name:s.assets?'导入模型':'大卫胸像'
+  const subject=s.assets?'导入模型':'大卫胸像'
   text(c,[subject,s.ratio,focalLabel(cam),'f/'+cam.aperture,'ISO '+cam.iso].join('   ·   '),44,898,22,'#bfc1c5')
   rect(c,792,835,366,58,29,'#382a20','#795032')
   text(c,'光比  '+meter.label,975,873,26,accent,550,'center',332)

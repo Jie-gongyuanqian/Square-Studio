@@ -1,6 +1,5 @@
 import { activeGobos,maskRoles,frameOffset,takingCamera,focus,lit,measure,poses,usesKelvin,type Gobo,type Studio,type Light } from './state'
 import { maskParts,type MaskMode } from './mask'
-import { bodyYaw, modelPoses } from './poses'
 import { maskColors } from './colors'
 
 const shadows:Record<Gobo,[string,string]>={
@@ -18,8 +17,8 @@ export function templates(s:Studio,mode?:MaskMode){
   const lights=s.lights.filter((_,i)=>lit(s,i))
   const key=lights.find(l=>l.role===1)??lights.find(l=>l.role!==2)
   const [x,y]=frameOffset(s,camera)
-  const frame=s.ratio+' · '+camera.focalLength+'mm · '+Math.round(s.rotation+(s.subjectMode==='model'?bodyYaw(s.posture):0))+'°'
-  const subject=s.subjectMode==='model'?['拍照模特 · '+modelPoses[s.posture.id].name,'portrait model · '+s.posture.id]:s.assets?['导入模型','imported model']:['胸像人像','bust portrait']
+  const frame=s.ratio+' · '+camera.focalLength+'mm · '+Math.round(s.rotation)+'°'
+  const subject=s.assets?['导入模型','imported model']:['胸像人像','bust portrait']
   const cameraAz=measure(camera.position,focus(s)).az
   function direction(l:Light,lang:0|1){
     const {az,el}=measure(l.position,focus(s))

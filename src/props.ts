@@ -191,8 +191,7 @@ export function transformBlock(b:WhiteboxBlock,handle:T.Object3D,s:Studio,mode:B
     b.rotation=[x,y,z]
   }else b.scale=handle.scale.clone().divideScalar(height).clampScalar(.01,100).toArray()
 }
-export const handleHeight=(s:Studio,i:number)=>handleHeights[i]-(s.subjectMode==='model'&&i<boardStart?rise:0)
-export function makeProps(rise=dims.medium.base/dims.medium.height){
+export function makeProps(){
   const groups=[new T.Group(),new T.Group(),new T.Group(),...boardKeys.map(board),...goboKeys.map(gobo)]
   groups.forEach((g,i)=>g.userData.pick=6+i)
   const [back,front,steps]=groups
@@ -242,7 +241,7 @@ function homeAngles(s:Studio,i:number,pos:T.Vector3){
   const k=goboKeys[i-goboStart]
   const roll=k==='blinds'?22:k==='window'?7:k==='leaves'?-65:0
   const angles=new T.Euler(pitch,Math.atan2(dir.x,dir.z),roll*rad,'YXZ')
-  if(k==='slit'&&s.subjectMode==='bust'&&!s.assets){
+  if(k==='slit'&&!s.assets){
     // Project David's eye line into the panel plane, even for a high side key.
     const horizontal=new T.Vector3(-1,0,0).applyQuaternion(new T.Quaternion().setFromEuler(angles).invert())
     angles.z=Math.atan2(horizontal.y,horizontal.x)
@@ -256,18 +255,16 @@ export function objectPose(s:Studio,i:number,key=keyLight(s)){
   const pos=board?new T.Vector3(...boardPosition(s,board)):origin.clone().addScaledVector(new T.Vector3(...p.offset),height)
   const base=homeAngles(s,i,board?pos:origin),[x,y,z]=propRotation(p)
   const rotation=new T.Quaternion().setFromEuler(new T.Euler(base.x+x,base.y+y,base.z+z,'YXZ'))
-  let pivot=handleHeight(s,i)*height
+  let pivot=handleHeights[i]*height
   pos.y+=pivot
-  if(goboKeys[i-goboStart]==='slit'&&s.subjectMode==='bust'&&!s.assets){
+  if(goboKeys[i-goboStart]==='slit'&&!s.assets){
     // The eyes sit slightly above and in front of the orbit focus. Offset the
     // gap in panel space, leaving the handle and its travel on the light axis.
     const eyes=new T.Vector3(0,.013,.104).applyQuaternion(new T.Quaternion().setFromEuler(base).invert())
     const distance=origin.distanceTo(new T.Vector3(...focus(s)))/goboAxis(s,'slit')
     pivot=-eyes.y*(1-goboAxis(s,'slit'))*distance/Math.max(.15,distance+eyes.z)
   }
-  // Size projection frames with the lighting rig so they stay outside the model shot.
-  const size=i>=goboStart?dims.medium.height*stageSize(s).scale:height
-  return {pos,rotation,pivot,size:p.on?size:0}
+  return {pos,rotation,pivot,size:p.on?height:0}
 }
 export function transformObject(s:Studio,i:number,handle:T.Object3D,mode:'translate'|'rotate'){
   const p=sceneObject(s,i),d=stageSize(s),origin=propOrigin(s,i)
@@ -280,7 +277,7 @@ export function transformObject(s:Studio,i:number,handle:T.Object3D,mode:'transl
   }else{
     const delta=handle.position.clone().sub(origin).divideScalar(d.height)
     const floor=board ? .51-d.focus/d.height : i>=goboStart ? -origin.y/d.height : 0
-    delta.y=Math.max(floor,delta.y-handleHeight(s,i))
+    delta.y=Math.max(floor,delta.y-handleHeights[i])
     p.offset=delta.clampScalar(-10,10).toArray()
   }
 }

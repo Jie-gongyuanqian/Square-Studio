@@ -1,7 +1,6 @@
 import * as T from 'three'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { createPoseRig } from './poses'
 import { dims, type Asset } from './state'
 
 const plaster=new T.MeshStandardMaterial({color:0xdcdad5,roughness:.78,metalness:.04})
@@ -233,23 +232,4 @@ export function prepareBuiltIn({scene}:GLTF){
     o.material.onBeforeCompile=plaster.onBeforeCompile
   })
   return fit(scene)
-}
-
-export function prepareModel({scene,animations}:GLTF){
-  const stone=new T.MeshStandardMaterial({color:0xe3dfd8,roughness:.78,metalness:.03})
-  stone.onBeforeCompile=plaster.onBeforeCompile
-  scene.traverse(mesh=>{
-    if(!(mesh instanceof T.SkinnedMesh))return
-    mesh.material=stone
-    mesh.castShadow=mesh.receiveShadow=true
-    mesh.userData.maskRegion='subject'
-  })
-  return createPoseRig(scene,animations)
-}
-export async function loadModel(){
-  const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js')
-  const loader=new GLTFLoader()
-  // Skip the original texture atlas. Only the skinned geometry is needed.
-  loader.register(parser=>({name:'plaster',beforeRoot(){parser.json.materials=[{}];return null}}))
-  return prepareModel(await loader.loadAsync('./models/pose_model.glb'))
 }

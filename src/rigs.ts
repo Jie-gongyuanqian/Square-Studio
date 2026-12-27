@@ -170,14 +170,14 @@ export function rig(id:number){
   sprite.userData.ignore=true;root.add(sprite)
   const frustum=lines(root,new Array(8*6).fill(0),0xebe6db,.245)
   frustum.frustumCulled=false;frustum.userData.ignore=true
-  function place(position:T.Vector3,target:T.Vector3,scale:number,mod:number,color:T.Color,amount:number,beams:boolean,helpers:boolean,fov:number,aspect:number,offset2D=new T.Vector2()) {
+  function place(position:T.Vector3,target:T.Vector3,scale:number,mod:number,color:T.Color,amount:number,beams:boolean,helpers:boolean,fov:number,aspect:number,offset2D=new T.Vector2(),cinematic=false) {
     head.position.copy(position);head.lookAt(target);head.scale.setScalar(scale)
     stand.place(position,scale)
     filters.forEach((f,i)=>f.visible=i===mod)
     glow.color.copy(color).multiplyScalar(amount>0?.8+.45*amount:.065)
     const dir=target.clone().sub(position),length=dir.length(),offset=(isCamera?.13:mod===1?.154:.069)*scale
     const start=position.clone().addScaledVector(dir.normalize(),offset)
-    beam?.place(start,target,mod,color,amount,beams&&length>offset)
+    beam?.place(start,target,mod,color,amount,beams&&length>offset,cinematic)
     sprite.visible=!isCamera&&amount>0
     if(!isCamera){
       sprite.position.copy(start);sprite.scale.setScalar(scale*(mod===1?.76:.48))

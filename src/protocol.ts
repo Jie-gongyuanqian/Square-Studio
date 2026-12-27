@@ -1,7 +1,6 @@
-import { validPosture } from './poses'
 import {
   subjectSizes,blockShapes,maskRoles,boardKeys,goboKeys,axisMin,axisMax,propKeys,getPreset,models,title,
-  initial,presets,dims,tint,readAngles,brightness,ratios,guides,leds,
+  initial,presets,dims,focus,setPose,takingCamera,tint,readAngles,brightness,ratios,guides,leds,
   type Prop,type Studio,type Vec,type Camera,type WhiteboxBlock
 } from './state'
 
@@ -42,7 +41,7 @@ const validAccessory=(p:Prop)=>validProp(p)&&p.offset.every(n=>Math.abs(n)<=10)
 const range=(v:number,lo:number,hi:number)=>Number.isFinite(v)&&v>=lo&&v<=hi
 const int=(n:number,hi:number,lo=0)=>Number.isInteger(n)&&n>=lo&&n<=hi
 export function validCamera(c:Camera){
-  return !!c&&(c.framing===undefined||c.framing==='half'||c.framing==='full')&&vec(c.position)&&vec(c.target)&&typeof c.autoAim==='boolean'&&[null,'level','high','low','top'].includes(c.pose)&&
+  return !!c&&vec(c.position)&&vec(c.target)&&typeof c.autoAim==='boolean'&&[null,'level','high','low','top'].includes(c.pose)&&
     range(c.focalLength,24,135)&&range(c.aperture,1.4,16)&&range(c.iso,100,1600)&&['FF','APS-C'].includes(c.sensorFormat)
 }
 export function validBlocks(value:unknown):value is WhiteboxBlock[]{
@@ -87,10 +86,33 @@ function migrateStage(s:Studio,size:typeof subjectSizes[number]){
   // The overview is an editor view, independent of the saved taking cameras.
   delete s.orbit
 }
+// Rebase the former full/half camera heights and deeper set without changing device settings.
+function migratePortrait(s:Studio){
+  const z=s.subjectZ,active=takingCamera(s)
+  const half='framing' in active&&active.framing==='half'
+  s.subjectZ=z/1.35
+  for(const c of [s.camera,s.secondCamera]){
+    if(!c)continue
+    c.focalLength=85
+    setPose(s,c.pose??'level',c)
+  }
+  for(const l of s.lights){
+    const wall=!l.autoAim&&Math.abs(l.target[2]+1.68*1.35)<1e-6
+    const [x,y,depth]=l.position,k=dims.medium.dist/(half?1.85:2.15)
+    l.position=[x*k,dims.medium.focus+(y-(half?1.32:1.05))*k,s.subjectZ+(depth-z)*k]
+    if(wall)l.target=[0,dims.medium.focus,-1.68]
+    else if(l.autoAim)l.target=focus(s)
+    readAngles(l)
+  }
+  delete s.orbit
+}
 export function readScene(text:string):Studio{
   const data=JSON.parse(text)
   if(data?.schema!=='square-studio-v1'||!data.studio)throw Error('请选择 Square Studio 完整场景 JSON')
-  delete data.studio.lesson // Retired V3.0 field
+  const portrait=data.studio.subjectMode==='model'
+  if(portrait||'pose' in data.studio)delete data.studio.assets
+  if(portrait)data.studio.subjectMode='bust'
+  for(const key of ['lesson','posture','modelPose','pose','adjustments','framing'])delete data.studio[key]
   const old=data.studio.category===undefined
   const defaults=initial(),s:Studio={...defaults,...data.studio}
   // V4.0.1 stored both original panels together. Only migrate that exact shape.
@@ -104,8 +126,7 @@ export function readScene(text:string):Studio{
   const c=s.camera
   if(c&&typeof c==='object'&&c.sensorFormat===undefined)c.sensorFormat='FF'
   const invalid=()=>{throw Error('场景参数无效，已保留原场景')}
-  if(!['bust','model'].includes(s.subjectMode)||!validPosture(s.posture)||
-    (s.subjectMode==='model'&&(size!=='medium'||s.assets))||!['led','strobe'].includes(s.category)||typeof s.ratio!=='string'||!Object.hasOwn(ratios,s.ratio)||
+  if(s.subjectMode!=='bust'||!['led','strobe'].includes(s.category)||typeof s.ratio!=='string'||!Object.hasOwn(ratios,s.ratio)||
     typeof s.guide!=='string'||!Object.hasOwn(guides,s.guide)||!range(s.rotation,-90,90)||
     typeof s.pro!=='boolean'||typeof s.swapped!=='boolean'||!Array.isArray(s.compositionOffset)||
     s.compositionOffset.length!==2||!s.compositionOffset.every(v=>range(v,-.5,.5))||
@@ -117,7 +138,7 @@ export function readScene(text:string):Studio{
       return validAccessory(p)&&(p.axis===undefined||range(p.axis,axisMin,axisMax))
     })||
     !['black','gray','white'].includes(s.backdrop)||
-    !Number.isFinite(s.subjectZ)||Math.abs(s.subjectZ)>(s.subjectMode==='model'?dims.full.scale:oldStages[size].scale)*1.03||
+    !Number.isFinite(s.subjectZ)||Math.abs(s.subjectZ)>(portrait?1.35:oldStages[size].scale)*1.03||
     (s.presetId!==null&&!presets.some(p=>p.id===s.presetId))||
     ![1,3,10].includes(s.step)||typeof s.hss!=='boolean'||typeof s.helpers!=='boolean'||typeof s.trueScale!=='boolean'||
     !int(s.ch,32,1)||!int(s.id,99)||!validCamera(c)||!validBlocks(s.blocks)||
@@ -139,6 +160,8 @@ export function readScene(text:string):Studio{
   }
   if(!s.lights.some(l=>l.active)||s.solo!==null&&(!int(s.solo,3)||!s.lights[s.solo].active))invalid()
   if(s.assets&&!Array.isArray(s.assets))invalid()
-  if(s.subjectMode==='bust')migrateStage(s,size)
+  if(portrait&&('framing' in c||Math.abs(s.subjectZ)>1.03||c.target[1]!==dims.medium.focus))migratePortrait(s)
+  else migrateStage(s,size)
+  for(const camera of [s.camera,s.secondCamera])if(camera&&'framing' in camera)delete camera.framing
   return s
 }

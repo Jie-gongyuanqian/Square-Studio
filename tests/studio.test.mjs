@@ -17,7 +17,9 @@ const { encodeRecipe,decodeRecipe }=await server.ssrLoadModule('/src/share.ts')
 const { setCategory,setBrightness,leds,ratios,lit }=await server.ssrLoadModule('/src/state.ts')
 const { normalizeDepth }=await server.ssrLoadModule('/src/depth.ts')
 const { templates }=await server.ssrLoadModule('/src/prompts.ts')
-const { createShowcase,firstVisit,agentActions }=await server.ssrLoadModule('/src/showcase.ts')
+const {demoSteps,demoView}=await server.ssrLoadModule('/src/demo.ts')
+const {activeGobos}=await server.ssrLoadModule('/src/state.ts')
+const { createShowcase,firstVisit,agentActions,sample,interval }=await server.ssrLoadModule('/src/showcase.ts')
 
 test('landing only opens once per session and never intercepts a shared recipe',()=>{
   const session=new Map()
@@ -30,15 +32,16 @@ test('landing only opens once per session and never intercepts a shared recipe',
   assert.equal(firstVisit('',()=>{throw Error('storage blocked')}),true)
 })
 
-test('showcase cycles through the four live recipes every 3.2 seconds and wraps',()=>{
+test('showcase cycles through the four live recipes every 4.5 seconds and wraps',()=>{
+  assert.equal(interval,4500)
   const seen=[]
   const reel=createShowcase((s,i,first)=>seen.push([s.presetId,i,first]),()=>{})
   reel.open()
   reel.tick(0,false)
   for(let i=0;i<4;i++){
-    reel.tick(3200*i+3199,false)
+    reel.tick(interval*(i+1)-1,false)
     assert.equal(seen.length,i+1)
-    reel.tick(3200*(i+1),false)
+    reel.tick(interval*(i+1),false)
   }
   assert.deepEqual(seen,[['rembrandt',0,true],['blinds',1,false],['slit',2,false],
     ['portrait-key-cto-rim',3,false],['rembrandt',0,false]])
@@ -55,11 +58,11 @@ test('manual directions, held frame and direct navigation reset the countdown wi
   reel.tick(100,false)
   reel.tick(3200,false)
   reel.select(2)
-  assert.equal(reel.tick(3500,false),0)
-  close(reel.tick(5100,false),.5)
-  close(reel.tick(14000,true),.5)
-  close(reel.tick(20000,false),.5)
-  reel.tick(21600,false)
+  assert.equal(reel.tick(3500,false).progress,0)
+  close(reel.tick(5750,false).progress,.5)
+  close(reel.tick(14000,true).progress,.5)
+  close(reel.tick(20000,false).progress,.5)
+  reel.tick(22250,false)
   assert.equal(index,3)
 })
 
@@ -67,7 +70,8 @@ test('start and Enter commit the exact displayed lighting, Escape preserves an e
   const original=initial()
   original.rotation=34
   let studio=original
-  const reel=createShowcase(()=>{},scene=>{if(scene)studio=scene})
+  let preview
+  const reel=createShowcase(scene=>preview=scene,scene=>{if(scene)studio=scene})
   reel.open()
   reel.key('ArrowRight')
   assert.equal(reel.key('Escape'),true)
@@ -76,14 +80,67 @@ test('start and Enter commit the exact displayed lighting, Escape preserves an e
   for(const [i,id] of ['rembrandt','blinds','slit','portrait-key-cto-rim'].entries()){
     reel.open()
     reel.select(i)
+    reel.tick(0,false);reel.tick(1650,false)
+    const expected=structuredClone(preview)
     if(i===2)reel.key('Enter')
     else reel.close(true)
     assert.equal(reel.active(),false)
-    const expected=initial()
-    apply(expected,presets.find(p=>p.id===id))
+    assert.equal(studio.presetId,id)
+    assert.deepEqual(decodeRecipe(encodeRecipe(studio)),expected)
     assert.deepEqual(studio,expected)
     assert.equal(reel.key('ArrowRight'),false)
   }
+})
+
+test('physical key, moving blind and eye slit, and orbiting two-beam panorama',()=>{
+  let scene
+  const reel=createShowcase(s=>scene=s,()=>{})
+  reel.open()
+  const az=()=>measure(scene.lights[0].position,focus(scene)).az
+  close(az(),-75)
+  const first=reel.tick(0,false)
+  const middle=reel.tick(interval/2,false)
+  close(az(),-53.5)
+  assert.notEqual(middle.zoom,first.zoom)
+  assert.equal(scene.lights[1].gel,'cto')
+  sample(scene,0,1)
+  close(az(),-32)
+  reel.select(1)
+  assert.ok(scene.gobos.blinds.on&&scene.gobos.blinds.rotation[2]!==0)
+  assert.equal(scene.lights[0].modifier,'bare')
+  assert.ok(scene.lights[0].kelvin<5600)
+  const start=scene.gobos.blinds.offset[1]
+  reel.tick(0,false);reel.tick(interval*.75,false)
+  assert.ok(start>0&&scene.gobos.blinds.offset[1]<0)
+  reel.select(2)
+  assert.ok(scene.gobos.slit.on&&!scene.gobos.blinds.on)
+  const below=scene.gobos.slit.offset[1]
+  reel.tick(0,false);reel.tick(1300,false)
+  assert.ok(scene.gobos.slit.offset[1]>below&&scene.gobos.slit.offset[1]<0)
+  reel.tick(3500,false);close(scene.gobos.slit.offset[1],0)
+  reel.tick(4300,false);close(scene.gobos.slit.offset[1],0)
+  reel.select(3)
+  const startWide=reel.tick(0,false),endWide=reel.tick(4200,false)
+  assert.ok(startWide.wide&&startWide.yaw<endWide.yaw&&scene.beams)
+  assert.deepEqual(scene.lights.filter(l=>l.active&&l.on).map(l=>l.gel),['ctb','cto'])
+  assert.deepEqual(activeGobos(scene),[])
+  reel.tick(interval,false);close(az(),-75)
+})
+
+test('reduced motion holds a composed frame, allows choosing the slit and entering the demo',()=>{
+  let scene,exit
+  const reel=createShowcase(s=>scene=s,(studio,demo)=>exit={studio,demo})
+  reel.open()
+  const still=reel.tick(0,false,true)
+  assert.deepEqual(reel.tick(interval*8,false,true),still)
+  assert.equal(scene.presetId,'rembrandt')
+  reel.select(2);reel.tick(0,false,true)
+  close(scene.gobos.slit.offset[1],0)
+  reel.close(true,true)
+  assert.equal(exit.demo,true)
+  assert.equal(exit.studio.presetId,'slit')
+  assert.ok(demoSteps(exit.studio).some(step=>step.gobos?.includes('slit')))
+  assert.equal(reel.active(),false)
 })
 
 test('Agent command, preset and AI capture leave the reel synchronously before accessing the editor',async()=>{
@@ -1177,7 +1234,7 @@ test('board faces, standing scenery and all free blocks reach the raised bust',a
 test('the two header rows keep presets separate from scene, light and camera controls',async()=>{
   const {shell}=await server.ssrLoadModule('/src/ui.ts')
   const {cameraPanel}=await server.ssrLoadModule('/src/cameraPanel.ts')
-  assert.doesNotMatch(shell,/id="(sizes|count)"|data-pose|静物|全身/)
+  assert.doesNotMatch(shell,/id="(sizes|count|subjects)"|data-posture|data-tune|data-pose|静物|全身/)
   assert.match(shell,/id="presets".*id="save-preset"/)
   assert.match(shell,/data-agent-id="light-demo"/)
   assert.match(shell,/id="bottomNav"[\s\S]*data-sheet="presets"[\s\S]*data-sheet="light"[\s\S]*data-sheet="camera"[\s\S]*data-sheet="objects"/)
@@ -1186,156 +1243,46 @@ test('the two header rows keep presets separate from scene, light and camera con
   assert.equal(cameraPanel(initial()).match(/data-pose=/g).length,4)
 })
 
-const {modelPoses,posture,adjustments,validPosture}=await server.ssrLoadModule('/src/poses.ts')
-const {setSubject,setFraming,stageSize}=await server.ssrLoadModule('/src/state.ts')
-test('Michelle TPose, matte material and all eight posed meshes stay grounded through transitions',async()=>{
-  const {readFile}=await import('node:fs/promises')
-  const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js')
-  const {Box3,Vector3,PerspectiveCamera}=await import('three')
-  const {prepareModel}=await server.ssrLoadModule('/src/subjects.ts')
-  const data=await readFile(new URL('../public/models/pose_model.glb',import.meta.url))
-  const loader=new GLTFLoader()
-  loader.register(parser=>({name:'noTextures',beforeRoot(){parser.json.materials=[{}]}}))
-  const gltf=await loader.parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.length),'')
-  assert.throws(()=>prepareModel({...gltf,animations:[]}),/TPose/)
-  const rig=prepareModel(gltf),{root}=rig
-  const bounds=()=>new Box3().setFromObject(root,true)
-  close(bounds().getSize(new Vector3()).y,1.68)
-  const skins=[]
-  root.traverse(o=>{if(o.isSkinnedMesh)skins.push(o)})
-  assert.ok(skins.length)
-  for(const mesh of skins){
-    assert.ok(mesh.castShadow&&mesh.receiveShadow)
-    assert.equal(mesh.material.color.getHex(),0xe3dfd8)
-    close(mesh.material.roughness,.78);close(mesh.material.metalness,.03)
-    assert.equal(mesh.userData.maskRegion,'subject')
+test('retired fields in Agent commands and JSON fall back silently without losing camera pose',()=>{
+  const s=initial()
+  for(const pose of ['hair',{id:'shade'},null]){
+    const patch={subjectMode:'model',framing:'half',pose,modelPose:'hair',adjustments:{head:42}}
+    assert.deepEqual(edit(s,patch),s)
+    assert.deepEqual(edit(s,{pose}),s)
+    const loaded=roundTrip({...s,...patch,posture:null,assets:[{name:'missing.glb'}]})
+    assert.equal(loaded.subjectMode,'bust')
+    assert.ok(!loaded.assets&&!('posture' in loaded)&&!('pose' in loaded))
+    assert.deepEqual(square(loaded),square(s))
+    assert.deepEqual(legacy(loaded),legacy(s))
   }
-  const joints=skins[0].skeleton.bones
-  const fingerprint=()=>joints.map(b=>b.quaternion.toArray().map(n=>n.toFixed(5))).join()
-  const ids=['natural','longlegs','lookback','hair','arms','backglance','lean','shade']
-  assert.deepEqual(Object.keys(modelPoses),ids)
-  const prints=new Map()
-  for(const id of ids){
-    const p=posture(id)
-    assert.ok(validPosture(p))
-    rig.target(p)
-    for(const time of [.25,.6,1]){
-      rig.sample(time)
-      assert.ok(Math.abs(bounds().min.y)<1e-6,id)
-    }
-    prints.set(id,fingerprint())
-    for(const side of ['Left','Right']){
-      const hand=root.getObjectByName('mixamorig'+side+'Hand').getWorldPosition(new Vector3())
-      if(id==='natural')assert.ok(hand.y<.95)
-      if(id==='arms')assert.ok(hand.y>1&&hand.z>.1)
-      if(side==='Right'&&['shade','hair'].includes(id))assert.ok(hand.y>1.32)
-    }
-  }
-  assert.equal(new Set(prints.values()).size,8)
-  assert.deepEqual(Object.values(adjustments).map(v=>v.slice(1,3)),[[-90,90],[-45,45],[0,100],[-100,100]])
-  for(const [key,[,min,max]] of Object.entries(adjustments)){
-    const samples=[]
-    for(const value of [min,max]){
-      rig.target({...posture('hair'),[key]:value});rig.sample(1)
-      samples.push(fingerprint())
-      assert.ok(Math.abs(bounds().min.y)<1e-6)
-    }
-    assert.notEqual(...samples)
-  }
-  rig.target(posture());rig.sample(1)
-  assert.equal(fingerprint(),prints.get('natural'))
-  // Project the actual skinned model at full and half length.
-  for(const framing of ['full','half']){
-    const s=edit(initial(),{subjectMode:'model',framing}),c=s.camera,aspect=ratios[s.ratio],[x,y]=frameOffset(s,c)
-    rig.target(s.posture);rig.sample(1)
-    const lens=new PerspectiveCamera(fov(c.focalLength,sensorHeight(c)),aspect,.005,100)
-    lens.position.fromArray(c.position);lens.lookAt(...c.target)
-    lens.setViewOffset(aspect,1,-x*aspect,-y,aspect,1);lens.updateMatrixWorld()
-    const box=new Box3(),v=new Vector3()
-    for(const mesh of skins)for(let i=0;i<mesh.geometry.attributes.position.count;i++)
-      box.expandByPoint(mesh.getVertexPosition(i,v).applyMatrix4(mesh.matrixWorld).project(lens))
-    if(framing==='half')assert.ok(box.min.y< -1)
-    else assert.ok(box.min.y> -1&&box.min.y<-.8&&box.max.y<.95)
-  }
-})
-
-test('model scale adapts two cameras, lamps and scenery, then restores the bust',async()=>{
-  const s=initial(),device=square(s)
-  setSubject(s,'model')
-  assert.equal(s.subjectSize,'medium')
-  assert.equal(s.camera.focalLength,35)
-  assert.deepEqual(focus(s),[0,1.05,0])
-  const primary=structuredClone(s.camera)
-  addSecondCamera(s);setFraming(s,'half')
-  assert.equal(takingCamera(s).focalLength,85)
-  assert.deepEqual(s.camera,primary)
-  close(measure(s.lights[0].position,focus(s)).dist,stageSize(s).dist)
-  assert.deepEqual(s.lights[0].target,takingCamera(s).target)
-  switchCamera(s,0)
-  close(measure(s.lights[0].position,focus(s)).dist,dims.full.dist)
-  assert.deepEqual(s.lights[0].target,primary.target)
-  const b=addBlock(s,'wall'),g=makeBlock('wall')
-  placeBlock(g,b,s)
-  const {Box3}=await import('three')
-  assert.ok(Math.abs(new Box3().setFromObject(g,true).min.y)<.001)
-  const {maskParts}=await server.ssrLoadModule('/src/mask.ts')
-  assert.ok(!maskParts(s).legend.some(p=>p.zh.includes('罗马柱')))
-  assert.match(templates(s)[0],/拍照模特.*自然微侧站/)
-  setSubject(s,'bust')
-  assert.equal(s.camera.focalLength,85)
-  assert.deepEqual(focus(s),[0,1.16,0])
-  assert.deepEqual(square(s),device)
-})
-
-test('model pose, sliders and framing survive saved presets, named links, scene files and agent patches',async()=>{
-  const {decodeShare}=await server.ssrLoadModule('/src/share.ts')
-  const saved=createPresetStore()
-  for(const modelPose of Object.keys(modelPoses)){
-    const s=edit(initial(),{subjectMode:'model',modelPose,adjustments:{body:-76,head:45,lift:84,lean:99},framing:'half'})
-    const name='拍照 · '+modelPose
-    saved.save(name,s)
-    assert.deepEqual(saved.load(name),s)
-    assert.deepEqual(roundTrip(s),s)
-    assert.deepEqual(decodeShare(encodeRecipe(s,name)),{studio:s,presetName:name})
-    assert.deepEqual(decodeRecipe(encodeRecipe(s)),s)
-    assert.deepEqual(summarize(s).posture,s.posture)
-  }
-  const s=edit(initial(),{subjectMode:'model',pose:'low',modelPose:'hair'})
-  assert.equal(s.camera.pose,'low');assert.equal(s.posture.id,'hair')
-  for(const patch of [{subjectMode:'small'},{adjustments:{lift:101}},{adjustments:{lean:-101}},
-    {adjustments:{head:46}},{adjustments:{body:91}},{modelPose:'constructor'},{framing:'invalid'}])
-    assert.throws(()=>edit(s,patch))
-  for(const patch of [{posture:null},{posture:{...s.posture,head:90}},{subjectMode:'bad'}]){
-    assert.throws(()=>roundTrip({...s,...patch}))
-    assert.throws(()=>decodeRecipe(encodeRecipe({...s,...patch})))
-  }
+  const next=edit(s,{subjectMode:'model',pose:'low',lights:[{group:'A',azimuth:-60}]})
+  assert.equal(next.camera.pose,'low')
+  close(summarize(next).lights[0].azimuth,-60)
+  assert.throws(()=>edit(s,{subjectMode:'unknown'}))
+  assert.throws(()=>edit(s,{subjectMode:'model',lights:[{group:'A',brightness:120}]}))
 })
 
 test('novice camera hints follow equivalent focal length and actual tilt, with technical pro controls',async()=>{
   const {cameraPanel,cameraHint}=await server.ssrLoadModule('/src/cameraPanel.ts')
-  const s=edit(initial(),{subjectMode:'model',pose:'low'})
-  assert.match(cameraPanel(s),/35mm 广角显腿长 · 蹲低仰拍/)
-  setFraming(s,'half');setPose(s,'level')
-  assert.match(cameraHint(s).label,/85mm 虚化拍半身 · 平拍/)
+  const s=edit(initial(),{pose:'low',focalLength:35})
+  assert.match(cameraPanel(s),/35mm 广角带环境 · 低角度仰拍/)
+  s.camera.focalLength=85;setPose(s,'level')
+  assert.match(cameraHint(s).label,/85mm 人像近景 · 平拍/)
   s.camera.focalLength=50
   assert.match(cameraHint(s).label,/人眼自然/)
   s.camera.sensorFormat='APS-C'
   assert.match(cameraHint(s).label,/75mm/)
   s.pro=true
-  assert.doesNotMatch(cameraPanel(s),/人眼自然|虚化拍半身|蹲低仰拍/)
+  assert.doesNotMatch(cameraPanel(s),/人眼自然|人像近景|低角度仰拍/)
 })
 
-test('all plans survive subject changes, including manual wall lights and extreme stage depth',()=>{
+test('all plans survive extreme stage depth including manual wall lights',()=>{
   for(const preset of presets){
     const s=initial()
     apply(s,preset)
     const device=square(s)
-    setSubject(s,'model')
-    setFraming(s,'half')
-    setDepth(s,-1.35)
+    setDepth(s,-1.02)
     assert.deepEqual(roundTrip(s),s)
-    for(const lamp of s.lights.filter(l=>l.role===4))close(lamp.target[2],-1.68*dims.half.scale)
-    setSubject(s,'bust')
     assert.deepEqual(decodeRecipe(encodeRecipe(s)),s)
     assert.deepEqual(square(s),device)
     assert.equal(s.presetId,preset.id)
@@ -1343,7 +1290,6 @@ test('all plans survive subject changes, including manual wall lights and extrem
   }
 })
 
-const {demoSteps,demoView}=await server.ssrLoadModule('/src/demo.ts')
 const litGroups=s=>s.lights.flatMap((_,i)=>lit(s,i)?['ABCD'[i]]:[]).join('')
 
 test('demo builds key first, then enabled groups, white bounce and the complete setup',()=>{
@@ -1414,15 +1360,37 @@ test('demo follows preset changes and handles no available output, zero LEDs and
   assert.deepEqual(demoSteps(s)[1].lights,[0])
 })
 
-test('V3 portrait links and scene files retain pose and cameras while retiring course selection',async()=>{
+test('historic named model links, files and local presets rebase both cameras and retain gobos and device output',async()=>{
   const {deflateSync,inflateSync}=await import('fflate')
-  const s=edit(initial(),{subjectMode:'model',modelPose:'shade',secondCamera:true,framing:'half'})
-  const fields=JSON.parse(Buffer.from(inflateSync(Buffer.from(encodeRecipe(s).slice(3),'base64url'))))
-  fields[8][2]=5
-  const old='#r='+Buffer.from(deflateSync(Buffer.from(JSON.stringify(fields)))).toString('base64url')
-  assert.deepEqual(decodeRecipe(old),s)
-  assert.deepEqual(roundTrip({...s,lesson:5}),s)
-  assert.ok(!('score' in summarize(s)))
+  const {decodeShare}=await server.ssrLoadModule('/src/share.ts')
+  const s=edit(initial(),{secondCamera:true,props:{blinds:true}})
+  setDepth(s,-1.35)
+  Object.assign(s.camera,{framing:'full',focalLength:35,target:[0,1.05,-1.35]})
+  Object.assign(s.secondCamera,{framing:'half',target:[0,1.32,-1.35]})
+  for(const l of s.lights)l.target=[0,1.32,-1.35]
+  const posture={id:'shade',body:0,head:0,lift:96,lean:0}
+  const old={...s,subjectMode:'model',posture,lesson:5}
+  // Construct the actual old optional slot independently of today's encoder.
+  const fields=JSON.parse(Buffer.from(inflateSync(Buffer.from(encodeRecipe(s,'旧棚').slice(3),'base64url'))))
+  fields[8]=['model',posture,5]
+  const hash='#r='+Buffer.from(deflateSync(Buffer.from(JSON.stringify(fields)))).toString('base64url')
+  const shared=decodeShare(hash)
+  assert.equal(shared.presetName,'旧棚')
+  const store=createPresetStore({getItem:()=>JSON.stringify(sceneFile(old))})
+  for(const copy of [shared.studio,roundTrip(old),store.load('旧棚')]){
+    assert.equal(copy.subjectMode,'bust')
+    assert.ok(!('posture' in copy)&&!('lesson' in copy))
+    close(copy.subjectZ,-1)
+    for(const c of [copy.camera,copy.secondCamera]){
+      assert.deepEqual(c.target,focus(copy))
+      assert.ok(!('framing' in c))
+    }
+    assert.deepEqual(copy.lights[0].target,focus(copy))
+    assert.deepEqual(copy.gobos,s.gobos)
+    assert.deepEqual(square(copy),square(s))
+    assert.deepEqual(legacy(copy),legacy(s))
+    assert.deepEqual(decodeRecipe(encodeRecipe(copy)),copy)
+  }
 })
 
 test('V4 face meter excludes rims, wall targets and unlit lights, and adds bounce to frontal fill',()=>{
@@ -1489,7 +1457,7 @@ test('novice controls offer four gels and white balance, pro restores custom gel
   const {shell,lampControls}=await server.ssrLoadModule('/src/ui.ts')
   const s=initial(),lamp=s.lights[0]
   const render=()=>lampControls(s,lamp)
-  assert.match(shell,/class="seg pro" id="subjects"/)
+  assert.doesNotMatch(shell,/id="subjects"/)
   assert.match(shell,/id="photo"[\s\S]*id="card"[\s\S]*id="flash"[\s\S]*<hr>[\s\S]*id="ai"[\s\S]*id="transfer"[\s\S]*id="export"/)
   assert.match(render(),/data-temp/)
   assert.deepEqual([...render().matchAll(/data-gel="([^"]+)"/g)].map(m=>m[1]),['none','cto','ctb','cyan'])
@@ -1548,8 +1516,8 @@ test('gobo origins follow the current key, depth and subject and face the focus 
   const s=initial()
   assert.ok(Object.values(s.gobos).every(p=>!p.on))
   for(const p of Object.values(s.gobos))p.on=true
-  for(const mode of ['bust','model']){
-    setSubject(s,mode);setDepth(s,.35)
+  for(const depth of [-.4,.35]){
+    setDepth(s,depth)
     for(const i of [goboStart,goboStart+1]){
       const p=objectPose(s,i),target=new Vector3(...focus(s)),lamp=new Vector3(...s.lights[keyLight(s)].position)
       assert.ok(p.size>0&&p.pos.distanceTo(target)>0&&p.pos.distanceTo(lamp)>0)
@@ -1632,7 +1600,7 @@ test('gobo masks and bilingual prompts track visibility and preserve board assig
   assert.doesNotMatch(templates(edit(s,{props:{window:false}}),'lit')[1],/window/)
 })
 
-const {goboKeys,goboNames,goboTips,activeGobos,rad,axisMin,axisMax}=await server.ssrLoadModule('/src/state.ts')
+const {goboKeys,goboNames,goboTips,rad,axisMin,axisMax}=await server.ssrLoadModule('/src/state.ts')
 const {makeProps,objectPose,goboStart,slideGobo,goboAxis,resetObject}=await server.ssrLoadModule('/src/props.ts')
 const films=presets.filter(p=>p.gobo)
 const panelIndex=k=>goboStart+goboKeys.indexOf(k)

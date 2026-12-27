@@ -11,7 +11,7 @@ const labels:Record<string,string>={
   'save-radio':'保存无线设置',ch:'无线频道',id:'无线识别码',objects:'添加物件',rotation:'主体转角',
   'download-lighting':'下载光影图 PNG','download-depth':'下载深度图 PNG','download-mask':'下载色块图 PNG'
 }
-const actions=['subject','posture','tune','demoMode','demoStep','sheet','framing','level','category','turn','wall','preset','pose','pick','step','offset','format','adjust','expose','modifier','gel','mode','ev','detail','temp','zoom','xyz','polar','angle','prop','motion','shape','camera','blockMode','mask','dimension','custom','forget','panel','prime','orbit','sharePreset','maskMode']
+const actions=['demoMode','demoStep','sheet','level','category','turn','wall','preset','pose','pick','step','offset','format','adjust','expose','modifier','gel','mode','ev','detail','temp','zoom','xyz','polar','angle','prop','motion','shape','camera','blockMode','mask','dimension','custom','forget','panel','prime','orbit','sharePreset','maskMode']
 export function labelControls(root:ParentNode){
   for(const el of root.querySelectorAll<HTMLElement>('button,summary,select,a,input:not([type=file])')){
     const i=el.closest<HTMLElement>('.card')?.dataset.index

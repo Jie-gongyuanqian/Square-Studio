@@ -10,8 +10,8 @@ export const cameraButtons=(s:Studio)=>options(s.secondCamera?{'0':'机位 1','1
 export function cameraHint(s:Studio){
   const c=takingCamera(s),mm=c.focalLength*24/sensorHeight(c)
   const view=measure(c.position,c.target).el
-  const angle=view>60?'顶拍':view>4?'俯拍':view<-4?'蹲低仰拍':'平拍'
-  const lens=mm<=40?'广角显腿长':mm<=60?'人眼自然':mm<=100?'虚化拍半身':'长焦拍特写'
+  const angle=view>60?'顶拍':view>4?'俯拍':view<-4?'低角度仰拍':'平拍'
+  const lens=mm<=40?'广角带环境':mm<=60?'人眼自然':mm<=100?'人像近景':'长焦拍特写'
   return {angle,lens,label:(c.sensorFormat==='APS-C'?'等效 ':'')+Math.round(mm)+'mm '+lens+' · '+angle}
 }
 export function cameraPanel(s:Studio){
@@ -25,7 +25,6 @@ export function cameraPanel(s:Studio){
   return `<section>
     ${s.pro?`<div class="row"><div class="seg">${cameraButtons(s)}</div>
       ${s.secondCamera?btn('删除副机位','id="deleteCamera"'):btn('+ 添加副机位','id="newCamera"',false,'outline')}</div>`:''}
-    ${s.subjectMode==='model'?'<div class="seg">'+options({full:'全身 · 35mm',half:'半身 · 85mm'},c.framing??'full','framing')+'</div>':''}
     <div class="seg" id="poses">${options(poses,c.pose??'','pose')}</div>
   </section>
   <section id="composition">

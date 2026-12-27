@@ -4,12 +4,12 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { makeProps,objectPose,transformObject,keyLight,goboAxis,allObjectNames,boardStart,goboStart,makeBlock,placeBlock,transformBlock,blockStart,secondPick,cameraPick } from './props'
 import { beamLayer,lampColor } from './beams'
 import {
-  activeGobos,axisMin,axisMax,clamp,dims,stageSize,direct,focus,frameOffset,fov,gelName,lightMeter,lit,measure,optics,polar,
+  activeGobos,goboKeys,axisMin,axisMax,clamp,dims,stageSize,direct,focus,frameOffset,fov,gelName,lightMeter,lit,measure,optics,polar,
   rad,ratios,readAngles,sceneObject,sensorHeight,setDepth,takingCamera,type BlockMode,type LampMode,type Studio,type Vec,walls
 } from './state'
 import { maskParts,maskMap } from './mask'
 import { depthMap } from './depth'
-import { builtIn, loadBuiltIn, loadModel, fit, romanColumn } from './subjects'
+import { builtIn, loadBuiltIn, fit, romanColumn } from './subjects'
 import { lines, rig } from './rigs'
 
 const V=(p:Vec)=>new T.Vector3(...p)
@@ -163,14 +163,7 @@ export class Stage {
   private wall=sweep()
   private column=romanColumn()
   private holder=new T.Group()
-  private bustProps=makeProps()
-  private modelProps=makeProps(0)
-  private props=this.bustProps
-  private mannequin?:Awaited<ReturnType<typeof loadModel>>
-  private loading?:Promise<void>
-  private poseKey=''
-  private posing=false
-  private placeholder=new T.Group()
+  private props=makeProps()
   private blocks:T.Group[]=[]
   private blockMode:BlockMode='translate'
   private orbitSurface=document.getElementById('orbit')!
@@ -220,7 +213,7 @@ export class Stage {
   onpick=(id:number)=>{}
   onedit=()=>{}
   onsettled=()=>{}
-  showcase?:{scene:Studio,frame:()=>{yaw:number,zoom:number,space:number,moving:boolean}}
+  showcase?:{scene:Studio,frame:()=>{yaw:number,zoom:number,wide:boolean,space:number,center:number,moving:boolean}}
   get state(){return this.showcase?.scene??this.studio}
 
   constructor(private studio:Studio,private canvas:HTMLCanvasElement,private pip:HTMLElement,private layer:HTMLElement){
@@ -234,11 +227,11 @@ export class Stage {
     // An aligned panel can cross the viewfinder, especially with a frontal key.
     // Skip only its camera draw, keeping the separate Three shadow pass and
     // overview picking intact. Manually displaced objects can still enter the shot.
-    for(const set of [this.bustProps,this.modelProps])set.forEach((group,i)=>{
+    this.props.forEach((group,i)=>{
       if(i<goboStart)return
       for(const mesh of group.children){
         mesh.onBeforeRender=(_r,_s,camera,geo)=>{
-          if(camera===this.shot&&sceneObject(this.state,i).offset.every(n=>n===0))geo.setDrawRange(0,0)
+          if(camera===this.shot&&(this.showcase||sceneObject(this.state,i).offset.every(n=>n===0)))geo.setDrawRange(0,0)
         }
         mesh.onAfterRender=(_r,_s,_c,geo)=>geo.setDrawRange(0,Infinity)
       }
@@ -303,7 +296,7 @@ export class Stage {
     this.pending=loadBuiltIn().then(asset=>{
       const visible=this.subject===this.david
       this.david=asset
-      if(visible){this.replaceSubject(undefined,false);this.invalidate()}
+      if(visible){this.replaceSubject(undefined,false);this.applyFrame();this.invalidate()}
     }).catch(error=>console.warn('内置模型加载失败，保留程序化模型',error))
     this.replaceSubject()
     this.resize()
@@ -338,13 +331,12 @@ export class Stage {
     const inset=this.preview().swapped
     const narrow=!inset&&this.w<880
     const aspect=this.framedAspect=this.overview.aspect
-    const distance=real?Math.max(narrow?7.6:6.22,6.58/aspect):Math.max(narrow?5.6:4.6,5.15/aspect)
-    const dist=(this.state.subjectMode==='model'?1.29:1)*distance
+    const dist=real?Math.max(narrow?7.6:6.22,6.58/aspect):Math.max(narrow?5.6:4.6,5.15/aspect)
     this.framed=!saved
     this.orbit.minDistance=.5*s;this.orbit.maxDistance=13*s
     const sheet=!inset&&this.w<580&&this.h<490
     const center=(real?1.08:.98)+(sheet?.32*s:0)
-    this.orbit.target.set((this.state.subjectMode==='model'?.38:.22)+(sheet?.14*s:0),center,0)
+    this.orbit.target.set(.22+(sheet?.14*s:0),center,0)
     const side=inset?.32:narrow?.29:.41
     this.overview.position.set(-side*dist,center+.095*dist,Math.sqrt(1-side**2)*dist)
     if(saved){this.overview.position.fromArray(saved.position);this.orbit.target.fromArray(saved.target)}
@@ -354,47 +346,16 @@ export class Stage {
     const view=this.landing?this.landing.clone().add(this.orbit.target):this.overview.position
     return {position:view.toArray(),target:this.orbit.target.toArray()}
   }
-  async ready(){
-    await this.pending
-    if(this.state.subjectMode==='model')await this.loading
-  }
+  ready(){return this.pending}
   replaceSubject(model?:T.Object3D,refresh=true){
     this.shadowDirty=true
     this.subject?.removeFromParent()
-    const portrait=this.state.subjectMode==='model'
-    this.column.visible=!portrait
-    this.wall.scale.set(1.95,1,1).multiplyScalar(stageSize(this.state).scale)
-    this.rings.scale.setScalar(stageSize(this.state).scale)
-    const props=portrait?this.modelProps:this.bustProps
-    if(this.props!==props){
-      this.scene.remove(...this.props);this.props=props;this.scene.add(...props)
-    }
-    if(portrait&&!this.loading){
-      this.loading=loadModel().then(rig=>{
-        this.mannequin=rig
-        if(this.state.subjectMode==='model')this.replaceSubject()
-      }).catch(()=>{
-        this.loading=undefined
-        if(this.state.subjectMode==='model')this.onModelError()
-      })
-    }
-    this.subject=portrait?(this.mannequin?.root??this.placeholder):model?fit(model):this.david
-    if(!portrait)this.subject.position.y=dims.medium.base
-    this.poseKey='';this.posing=false
+    this.wall.scale.x=1.95
+    this.subject=model?fit(model):this.david
+    this.subject.position.y=dims.medium.base
     this.subject.rotation.y=this.current.rotation
     this.holder.add(this.subject)
     if(refresh)this.refresh()
-  }
-  onModelError=()=>{}
-  private updatePose(animate:boolean){
-    if(!this.mannequin||this.subject!==this.mannequin.root)return
-    const key=JSON.stringify(this.state.posture)
-    if(key===this.poseKey&&!this.posing)return
-    this.mannequin.target(this.state.posture)
-    this.posing=animate&&!!this.poseKey
-    this.poseKey=key
-    if(!this.posing)this.mannequin.sample(1)
-    this.shadowDirty=true
   }
   private pick(e:PointerEvent){
     const b=this.orbitSurface.getBoundingClientRect()
@@ -470,7 +431,6 @@ export class Stage {
     s.presetId=null;this.refresh();this.onedit()
   }
   replay(saved?:Studio['orbit']){
-    this.updatePose(false)
     this.syncBlocks()
     this.resetView(saved)
     this.landing=this.overview.position.clone().sub(this.orbit.target)
@@ -481,7 +441,6 @@ export class Stage {
     this.intro=true;this.start=0;this.invalidate()
   }
   refresh(animate=false){
-    this.updatePose(animate)
     this.syncBlocks()
     if(this.landing)this.overview.position.copy(this.landing).add(this.orbit.target)
     this.landing=undefined;this.intro=false;this.ambient=1
@@ -526,14 +485,14 @@ export class Stage {
     this.bounce.target.position.fromArray(f.origin)
     this.bounce.color.copy(f.lamps[f.key].color)
     this.bounce.intensity=f.lamps[f.key].intensity>0?f.bounce:0
-    this.guides.visible=s.helpers
+    this.guides.visible=!this.showcase&&s.helpers
     this.shot.fov=fov(f.focal,f.sensor)
     this.shot.position.copy(f.camera);this.shot.lookAt(f.look);this.projectShot()
     // Animate the viewfinder between cameras without moving either physical rig.
     for(const [index,c] of [s.camera,s.secondCamera].entries()){
       const r=this.equipment[4+index]
-      r.root.visible=!!c&&(s.pro||index===s.activeCamera)
-      if(!c)continue
+      r.root.visible=!this.showcase&&!!c&&(s.pro||index===s.activeCamera)
+      if(!c||this.showcase)continue
       const pos=V(c.position),display=marker(s,pos,true)
       const k=displayDistance(s,pos.clone().sub(V(focus(s))).normalize())
       const angle=2*Math.atan(sensorHeight(c)/(2*c.focalLength*k))
@@ -561,7 +520,7 @@ export class Stage {
       r.root.visible=l.enabled
       if(!l.enabled)return
       const pos=marker(s,l.pos)
-      r.place(pos,pos.clone().add(l.aim.clone().sub(l.pos).multiplyScalar(s.trueScale?1:diagramScale)),scale,l.mod,l.color,l.amount,s.beams&&l.amount>0,s.helpers,0,0)
+      r.place(pos,pos.clone().add(l.aim.clone().sub(l.pos).multiplyScalar(s.trueScale?1:diagramScale)),scale,l.mod,l.color,l.amount,s.beams&&l.amount>0,s.helpers,0,0,undefined,!!this.showcase)
     })
   }
   private projectShot(){
@@ -659,24 +618,60 @@ export class Stage {
     this.dome.intensity=(on?.288:.36)*ambient
     if(this.scene.fog instanceof T.FogExp2)this.scene.fog.density=on?0:.045/stageSize(this.state).scale
   }
-  private drawShowcase(){
-    const {yaw,zoom,space,moving}=this.showcase!.frame()
-    const {camera,look}=this.current
-    const shot=this.shot
-    shot.position.copy(camera).sub(look).applyAxisAngle(new T.Vector3(0,1,0),yaw).add(look)
-    shot.lookAt(look)
-    // Frame the crown and chin in the space above the copy. Let the shoulders
-    // fall into the gradient. Never change the physical camera or its recipe.
-    const span=Math.max(.4*this.h/space,.345*this.h/this.w)/zoom
-    shot.fov=fov(camera.distanceTo(look),span)
-    const top=(dims.medium.base+dims.medium.height-look.y)/span+(this.w<this.h?.09:.064)
-    // The centre of David's head is a little left of the plinth.
-    shot.setViewOffset(this.w,this.h,-.022*this.h/span,(.5-top)*this.h,this.w,this.h)
+  // Redraw the outgoing frame once before switching rigs. WebGL discards the
+  // drawing buffer after presentation, so the copy must happen in this task.
+  dissolve(target:HTMLCanvasElement){
     const r=this.render
-    r.setScissorTest(false);r.setViewport(0,0,this.w,this.h)
+    if(this.editor.visible)this.shot.layers.enable(beamLayer)
+    r.render(this.scene,this.shot)
+    this.shot.layers.disable(beamLayer)
+    if(target.width!==this.canvas.width)target.width=this.canvas.width
+    if(target.height!==this.canvas.height)target.height=this.canvas.height
+    target.getContext('2d')!.drawImage(this.canvas,0,0)
+  }
+  private warmed=false
+  private drawShowcase(){
+    if(!this.warmed){
+      // Start shader compilation for the first gobo and the panorama while
+      // the portrait loads, before either material enters the render list.
+      this.warmed=true
+      void this.render.compileAsync(this.props[goboStart],this.shot,this.scene)
+      void this.render.compileAsync(this.equipment[0].root,this.shot,this.scene)
+    }
+    const {yaw,zoom,wide,space,center,moving}=this.showcase!.frame()
+    const s=this.state,shot=this.shot,r=this.render
+    // Only the key or a single projection panel moves. Keep the static rig cached.
+    const position=s.lights[0].position,lamp=this.current.lamps[0]
+    const panels=activeGobos(s)
+    if(!lamp.pos.equals(V(position))||panels.length){
+      lamp.pos.fromArray(position)
+      for(const k of panels){
+        const i=goboStart+goboKeys.indexOf(k)
+        this.current.props[i]=objectPose(s,i,0)
+      }
+      this.applyFrame()
+    }
+    // Off-axis projection keeps the face centred in the clear part of the viewport.
+    const w=this.w,h=this.h
+    const distance=wide?5.4:2.36
+    const span=wide?Math.max(2.28*h/space,3.3*h/(2*(1-center)*w))/zoom
+      :Math.max(.559*h/space,.39*h/(2*(1-center)*w))/zoom
+    const look=new T.Vector3(wide?0:-.018,wide?.94:1.119,0)
+    const pitch=wide?.18:-.025
+    shot.position.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch))
+      .multiplyScalar(distance).add(look)
+    shot.lookAt(look)
+    shot.fov=fov(distance,span)
+    shot.setViewOffset(w,h,(.5-center)*w,(h-space)/2,w,h)
+    if(wide)shot.layers.enable(beamLayer)
+    r.setScissorTest(false);r.setViewport(0,0,w,h)
     this.setPhoto(true)
-    this.dome.intensity=.12
+    this.editor.visible=wide
+    this.dome.intensity=wide?.23:s.gobos.slit.on?.096:.072
+    if(wide)this.wall.material.emissive.setRGB(.028,.026,.024)
+    else this.wall.material.emissive.setRGB(.012,.009,.007)
     r.render(this.scene,shot)
+    shot.layers.disable(beamLayer)
     this.shadowDirty=false
     if(moving)this.invalidate()
   }
@@ -693,11 +688,6 @@ export class Stage {
           offset.y+=offset.length()*.38*k*k
           this.overview.position.copy(offset.multiplyScalar(1+1.2*k*k*k)).add(this.orbit.target)
         }
-      }
-      if(this.posing){
-        this.mannequin!.sample(cubic(clamp(ms/540,0,1)))
-        this.shadowDirty=true
-        this.posing=ms<540
       }
       this.current=done?this.destination!:blend(this.from,this.destination!,ms,this.intro)
       this.applyFrame()

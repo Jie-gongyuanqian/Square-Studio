@@ -72,7 +72,7 @@ export function createPlayer(scene:Studio,refresh:(animate:boolean,layout?:boole
     if(phone.matches&&$('#app').dataset.drawer==='demo')showSheet()
     refresh(false,true)
   }
-  entry.onclick=()=>{
+  function open(){
     if(phone.matches&&$('#app').dataset.drawer==='demo'){showSheet();return}
     if(phone.matches)showSheet('demo')
     if(active()){
@@ -86,6 +86,7 @@ export function createPlayer(scene:Studio,refresh:(animate:boolean,layout?:boole
     sync(true)
     refresh(true)
   }
+  entry.onclick=open
   $('#demoClose').onclick=close
   $('#theater').onclick=()=>{
     setTheater(true)
@@ -110,6 +111,6 @@ export function createPlayer(scene:Studio,refresh:(animate:boolean,layout?:boole
   const status=()=>active()?{
     mode,step:index+1,total:sequence.length,playing:!!timer,reflector:sequence[index].reflector,theater:theater()
   }:null
-  const point=()=>active()&&scene.subjectMode==='bust'&&!scene.assets?sequence[index].point:undefined
-  return {active,view,sync,close,status,theater,point,pause:()=>{if(timer)schedule(false)}}
+  const point=()=>active()&&!scene.assets?sequence[index].point:undefined
+  return {open,active,view,sync,close,status,theater,point,pause:()=>{if(timer)schedule(false)}}
 }

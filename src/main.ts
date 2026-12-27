@@ -1,5 +1,4 @@
 import './style.css'
-import { modelPoses,adjustments,posture,type ModelPose,type Adjustment } from './poses'
 import { createPresetStore } from './customPresets'
 import { prepareCommand,summarize,type AgentCommand } from './agent'
 import { connectBridge } from './bridge'
@@ -7,7 +6,7 @@ import { labelControls } from './controls'
 import { mountLayout,phone,showSheet,type Sheet } from './layout'
 import { createPlayer } from './player'
 import {
-  setSubject,setFraming,addBlock,duplicateBlock,removeBlock,blockShapes,blockSize,type BlockShape,type BlockMode,
+  addBlock,duplicateBlock,removeBlock,blockShapes,blockSize,type BlockShape,type BlockMode,
   addLight,removeLight,addSecondCamera,removeSecondCamera,orbitCamera,takingCamera,
   aim,apply,brightness,clamp,configure,count,stageSize,direct,explanation,lampModes,orbitLamp,
   dragLight,focalLabel,focus,getPreset,initial,leds,lightMeter,lit,measure,models,mods,power,
@@ -54,18 +53,7 @@ function toast(text:string,duration=2700){
   const el=$('#toast');el.textContent=text;el.hidden=false
   clearTimeout(timer);timer=window.setTimeout(()=>el.hidden=true,duration)
 }
-stage.onModelError=()=>{
-  changeSubject('bust')
-  toast('拍照模特加载失败，已恢复大卫胸像，请重试')
-}
 const n2=(n:number)=>String(n).padStart(2,'0')
-function changeSubject(mode:Studio['subjectMode']){
-  if(s.subjectMode===mode)return
-  selected=-1;stage.select(-1);custom=undefined;delete s.assets
-  setSubject(s,mode)
-  rotation.open=false
-  stage.replaceSubject(undefined,false);stage.resetView();sync()
-}
 function updateMeter(){
   player.sync()
   const meter=lightMeter(player.view())
@@ -73,16 +61,6 @@ function updateMeter(){
 }
 const rotation=$<HTMLDetailsElement>('#rotation')
 const turns:Record<number,string>={0:'正对',30:'微侧',45:'半侧',75:'侧颜'}
-function posePicker(){
-  const p=s.posture
-  $('#yaw').textContent='姿势 · '+modelPoses[p.id].name.split(' /')[0]
-  const buttons=Object.entries(modelPoses).map(([id,{name}])=>btn(name,'data-posture="'+id+'"',p.id===id)).join('')
-  const sliders=(Object.keys(adjustments) as Adjustment[]).map(key=>{
-    const [label,min,max,unit]=adjustments[key]
-    return `<label>${label}${slider(min,max,1,p[key],'data-tune="'+key+'" aria-label="'+label+'"')}<output>${p[key]}${unit}</output></label>`
-  }).join('')
-  return buttons+sliders
-}
 function turnLabel(){
   $('#yaw').textContent=(turns[s.rotation]??'转角')+' '+s.rotation+'°'
 }
@@ -177,12 +155,8 @@ function header(){
   $('#category').innerHTML=options({led:'常亮灯',strobe:'闪光灯'},s.category,'category')
   $('#cards').style.setProperty('--power-label',s.category==='led'?'"亮度"':'"功率"')
   $('#flash').innerHTML=icon(s.category==='led'?'camera':'flash',17)+(s.category==='led'?'定格对比':'试闪对比')
-  const portrait=s.subjectMode==='model'
-  document.body.classList.toggle('portrait',portrait)
-  $('#subjects').innerHTML=options({bust:s.assets?'导入模型':'大卫胸像',model:'拍照模特'},s.subjectMode,'subject')
-  rotation.querySelector('summary')!.title=portrait?'姿势与微调':'主体转角'
-  if(!portrait)turnLabel()
-  $('#angles').innerHTML=portrait?posePicker():Object.entries(turns).map(([a,label])=>btn(label+' '+a+'°','data-turn="'+a+'"',+a===s.rotation)).join('')+
+  turnLabel()
+  $('#angles').innerHTML=Object.entries(turns).map(([a,label])=>btn(label+' '+a+'°','data-turn="'+a+'"',+a===s.rotation)).join('')+
     (s.pro?slider(-90,90,1,s.rotation,'id="turn" aria-label="主体朝向"')+'<output>'+s.rotation+'°</output>':'')
   updateObjects()
   $('#beams').setAttribute('aria-pressed',String(s.beams))
@@ -226,14 +200,6 @@ function showPanel(tab:'light'|'camera'){
     button.classList.toggle('active',active)
     button.setAttribute('aria-pressed',String(active))
   })
-}
-function frameModel(framing:'full'|'half',mm?:number){
-  setFraming(s,framing,mm)
-  if(cameraPick(selected)){
-    motion='orbit'
-    stage.select(selected,motion)
-  }
-  sync(true)
 }
 function cameraControls(){
   $('#cameraPanel').innerHTML=cameraPanel(s)
@@ -576,7 +542,7 @@ image.onlostpointercapture=e=>{
 document.addEventListener('click',e=>{
   const target=e.target as HTMLElement
   if(!target.closest('#json'))$('#menu').hidden=true
-  if(!target.closest('#rotation')||target.closest('[data-posture]'))rotation.open=false
+  if(!target.closest('#rotation'))rotation.open=false
   if(!target.closest('#objects'))objects.open=false
   const head=target.closest<HTMLElement>('.lampHead')
   if(head&&!target.closest('button,select,label')){
@@ -597,22 +563,12 @@ document.addEventListener('click',e=>{
     showSheet(tab)
     return
   }
-  if(a.subject)changeSubject(a.subject as Studio['subjectMode'])
-  if(a.posture){
-    s.posture=posture(a.posture as ModelPose)
-    s.rotation=0;header();stage.refresh(true)
-  }
-  if(a.framing)frameModel(a.framing as 'half'|'full')
   if(a.shape)insertBlock(a.shape as BlockShape)
   if(a.blockMode){blockMode=a.blockMode as BlockMode;select(selected)}
   if(a.mask){selectedBlock().blockColor=a.mask;inspect()}
   if(a.panel==='camera')select(s.activeCamera?secondPick:4)
   if(a.panel==='light'){if(cameraPick(selected))select(-1);showPanel('light')}
-  if(a.prime){
-    if(s.subjectMode==='model'){
-      frameModel(+a.prime>=65?'half':'full',+a.prime)
-    }else{takingCamera(s).focalLength=+a.prime;cameraValues();stage.refresh()}
-  }
+  if(a.prime){takingCamera(s).focalLength=+a.prime;cameraValues();stage.refresh()}
   if(a.camera)select(a.camera==='1'?secondPick:4)
   if(a.custom||a.forget||a.sharePreset){
     const name=b.parentElement!.firstElementChild!.textContent!
@@ -703,6 +659,7 @@ document.addEventListener('click',e=>{
 
 document.addEventListener('keydown',e=>{
   if(landing.active()){
+    if(e.key==='Enter'&&e.target instanceof HTMLButtonElement)return
     if(!e.isComposing&&landing.key(e.key))e.preventDefault()
     return
   }
@@ -801,12 +758,6 @@ document.addEventListener('input',e=>{
     return
   }
 
-  if(a.tune){
-    const k=a.tune as Adjustment
-    s.posture[k]=input.valueAsNumber
-    input.nextElementSibling!.textContent=input.value+adjustments[k][3]
-    stage.refresh();updateMeter();return
-  }
   if(input.id==='turn'){
     s.rotation=+input.value
     turnLabel()
@@ -896,11 +847,12 @@ const landing=mountLanding(stage,()=>{
   player.close()
   showSheet()
   stage.select(-1)
-},scene=>{
+},(scene,demo)=>{
   if(scene){
     if($('#app').classList.contains('sidebarClosed'))$('#sidebar').click()
     showPanel('light')
     void restoreScene(scene)
+    if(demo)player.open()
     $('#presets .current')?.scrollIntoView({block:'nearest',inline:'nearest'})
   }else{
     stage.replaceSubject(custom)
@@ -952,7 +904,7 @@ async function load(files:File[]){
   try{
     const scene=files.length===1&&/\.json$/i.test(files[0].name)
     const next=scene?readScene(await files[0].text()):structuredClone(s)
-    if(!scene){setSubject(next,'bust');next.assets=await fileAssets(files)}
+    if(!scene)next.assets=await fileAssets(files)
     await restoreScene(next,scene)
     toast(scene?'已还原完整场景':'模型已居中并适配柱头')
   }catch(e){toast(e instanceof Error?e.message:'导入失败，请检查文件')}
@@ -1025,7 +977,7 @@ function showSharedPreset(name?:string){
 }
 function savePresetDialog(){
   const names=saved.names()
-  const subject=s.subjectMode==='model'?modelPoses[s.posture.id].name:s.assets?'模型':'大卫'
+  const subject=s.assets?'模型':'大卫'
   const base=subject+' · '+count(s)+' 灯布光 '
   let n=1
   while(names.includes(base+n))n++
@@ -1251,17 +1203,17 @@ async function runCommand(payload:AgentCommand){
   const {command:c,state}=prepareCommand(s,payload)
   const changed=Object.keys(c).some(k=>!['instant','modal','snapCompare','replayIntro'].includes(k))
   if(changed){
-    const changedMode=state.subjectMode!==s.subjectMode
+    const resetModel=!!custom&&c.subjectMode!==undefined
     Object.assign(s,state)
     if(c.preset){presetGroup=presetTab();player.sync(true)}
-    if(changedMode){
+    if(resetModel){
       custom=undefined;delete s.assets
       stage.replaceSubject(undefined,false);stage.resetView()
     }
     if(!s.pro||c.preset){linked=false}
     if(c.preset||!s.lights[group].active)group=s.lights.findIndex(l=>l.active)
     selected=-1;stage.select(-1)
-    sync(!c.instant&&!changedMode)
+    sync(!c.instant&&!resetModel)
     $('#presets .current')?.scrollIntoView({block:'nearest',inline:'nearest'})
   }
   if(c.replayIntro)stage.replay()
@@ -1282,12 +1234,17 @@ async function captureAiKit(mode:MaskMode='flat'){
   const [lightingDataUrl,depthDataUrl,maskDataUrl]=canvases.map(canvas=>canvas.toDataURL())
   return {lightingDataUrl,depthDataUrl,maskDataUrl,promptZh,promptEn}
 }
+function readStudio<T>(read:()=>T){
+  return ()=>{landing.close();return read()}
+}
 const api={
   ...agentActions(landing.close,runCommand,captureAiKit),
-  getState,getShareUrl,getSquareV1Uri:()=>uri(s),getRemoteImportJson:()=>legacy(s)
+  getState:readStudio(getState),getShareUrl:readStudio(getShareUrl),
+  getSquareV1Uri:readStudio(()=>uri(s)),getRemoteImportJson:readStudio(()=>legacy(s))
 }
 declare global {interface Window {squareStudio:typeof api}}
 stage.onsettled=notifyChange
 dialog.addEventListener('close',notifyChange)
 window.squareStudio=api
-void connectBridge(api)
+// Background bridge telemetry must not dismiss the intro.
+void connectBridge({command:api.command,getState})

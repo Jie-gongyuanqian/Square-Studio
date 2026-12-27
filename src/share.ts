@@ -21,14 +21,11 @@ export function encodeRecipe(s:Studio,presetName?:string){
   const data:unknown[]=[2,fields.map(k=>s[k]),s.lights.map(l=>lightFields.map(k=>l[k])),s.orbit,s.boards,s.beams]
   if(s.blocks?.length||s.secondCamera||s.activeCamera||presetName!==undefined)data.push([s.blocks,s.secondCamera,s.activeCamera])
   if(presetName!==undefined)data.push(checkedName(presetName))
-  const p=s.posture
-  const adjusted=p&&(p.id!=='natural'||p.body||p.head||p.lift||p.lean)
-  // Keep untouched recipes byte-compatible and populate the portrait slot before appending gobos.
+  // Slot 8 belonged to the retired subject. Keep the gobo extension at slot 9.
   const hasGobos=s.gobos&&goboKeys.some(k=>{
     const p=s.gobos[k]
     return p&&(p.on||p.axis!==undefined||p.rotation!==undefined||p.offset.some(n=>n!==0))
   })
-  if((s.subjectMode??'bust')!=='bust'||adjusted||hasGobos)data[8]=[s.subjectMode,s.posture,0]
   if(hasGobos)data[9]=s.gobos
   const raw=strToU8(JSON.stringify(data))
   const bytes=deflateSync(raw,{level:9})
@@ -42,7 +39,7 @@ export function decodeShare(hash:string){
   const [version,state,lights,orbit,boards,beams,extras,name,portrait,gobos]=JSON.parse(strFromU8(bytes))
   if(version!==2||!Array.isArray(lights)||lights.length!==4)throw Error('未知配方版本')
   const studio={...unpack(fields,state),lights:lights.map(l=>unpack(lightFields,l)),orbit:orbit??undefined,boards,beams,
-    ...(portrait===undefined?{}:unpack(['subjectMode','posture','lesson'],portrait)),
+    subjectMode:portrait?.[0],
     ...(gobos===undefined?{}:{gobos}),
     ...(extras==null?{}:unpack(['blocks','secondCamera','activeCamera'],extras))}
   // Use the same validation and portrait migration as scene files and saved presets.

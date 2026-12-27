@@ -19,7 +19,7 @@ export function maskParts(s:Studio,mode:MaskMode){
   const blocks=s.blocks.map((b,index)=>({index,color:blockColor(b),zh:b.name,en:b.name}))
   const legend=[
     {color:maskColors.subject,zh:'主体',en:'subject'},
-    ...(s.subjectMode==='model'?[]:[{color:maskColors.base,zh:'罗马柱底座',en:'Roman column base'}]),
+    {color:maskColors.base,zh:'罗马柱底座',en:'Roman column base'},
     ...props,...blocks,{color:maskColors.background,zh:'背景 / 地面',en:'background / floor'}
   ]
   return {props,blocks,legend}

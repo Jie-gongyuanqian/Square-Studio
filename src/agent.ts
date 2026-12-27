@@ -1,6 +1,5 @@
-import { posture,modelPoses,adjustments,type Adjustment,type ModelPose } from './poses'
 import {
-  setSubject,setFraming,aim,aimedAtWall,apply,boardKeys,brightness,count,stageSize,focus,gels,guides,lightMeter,lit,measure,models,mods,
+  aim,aimedAtWall,apply,boardKeys,brightness,count,stageSize,focus,gels,guides,lightMeter,lit,measure,models,mods,
   polar,poses,power,presets,propKeys,goboKeys,axisMin,axisMax,objectKeys,propRotation,sceneObject,type ObjectKey,type Gobo,ratios,readAngles,setBoard,setBrightness,setCategory,setPose,
   addSecondCamera,removeSecondCamera,switchCamera,takingCamera,subjectSizes,tint,type Board,type Studio,type Vec,walls
 } from './state'
@@ -46,9 +45,6 @@ export interface AgentCommand {
   lightType?:Studio['category']
   subjectSize?:typeof subjectSizes[number]
   subjectMode?:Studio['subjectMode']
-  modelPose?:ModelPose
-  adjustments?:Partial<Record<Adjustment,number>>
-  framing?:'full'|'half'
   subjectYaw?:number
   backdrop?:Studio['backdrop']
   aspect?:Studio['ratio']
@@ -80,8 +76,7 @@ const lampChecks:Record<keyof LampCommand,Check>={
 }
 const checks:Record<keyof AgentCommand,Check>={
   preset:v=>typeof v==='string'&&!!v.trim(),instant:bool,uiMode:list('novice','pro'),lightType:list('led','strobe'),
-  subjectMode:list('model','bust'),modelPose:list(...Object.keys(modelPoses)),framing:list('full','half'),
-  adjustments:v=>validate(v,Object.fromEntries(Object.entries(adjustments).map(([k,[,min,max]])=>[k,range(min,max)])),'adjustments'),
+  subjectMode:list('bust'),
   subjectSize:list(...subjectSizes),subjectYaw:range(-90,90),backdrop:list(...Object.keys(walls)),
   aspect:list(...Object.keys(ratios)),guide:list(...Object.keys(guides)),composition:list(...Object.keys(offsets)),
   cameraMain:bool,pose:list(...Object.keys(poses)),focalLength:range(24,135),
@@ -109,13 +104,20 @@ export function findPreset(name:string){
 }
 // Validate and edit a detached draft so a bad group cannot partially update the stage.
 export function prepareCommand(current:Studio,input:unknown){
+  // Body controls shared a field name with the still-supported camera pose.
+  if(input&&typeof input==='object'&&!Array.isArray(input)){
+    const {modelPose,posture,adjustments,framing,...patch}=input as Record<string,unknown>
+    const bodyPose='pose' in patch&&(typeof patch.pose!=='string'||!Object.hasOwn(poses,patch.pose))
+    if(bodyPose)delete patch.pose
+    if(patch.subjectMode==='model'||bodyPose||modelPose!==undefined||posture!==undefined)
+      patch.subjectMode='bust'
+    input=patch
+  }
   validate(input,checks,'command')
   const c=input as AgentCommand
   const s=structuredClone({...current,assets:undefined})
   s.subjectSize='medium'
-  if(c.subjectMode)setSubject(s,c.subjectMode)
-  if(c.modelPose)s.posture=posture(c.modelPose)
-  Object.assign(s.posture,c.adjustments)
+  s.subjectMode='bust'
   if(c.preset)apply(s,findPreset(retiredPreset(c.preset)?'Key-Rim':c.preset))
   if(c.uiMode){s.pro=c.uiMode==='pro';if(!s.pro)s.solo=null}
   if(c.lightType)setCategory(s,c.lightType)
@@ -130,7 +132,6 @@ export function prepareCommand(current:Studio,input:unknown){
   else if(c.secondCamera===false||c.secondCamera===null)removeSecondCamera(s)
   else if(c.secondCamera)s.secondCamera=structuredClone(c.secondCamera)
   if(c.activeCamera!==undefined&&!switchCamera(s,c.activeCamera))throw Error('请先添加副机位')
-  if(c.framing&&s.subjectMode==='model')setFraming(s,c.framing,c.focalLength)
   if(c.pose)setPose(s,c.pose)
   if(c.focalLength)takingCamera(s).focalLength=c.focalLength
   propKeys.forEach((k,i)=>s.props[i].on=c.props?.[k]??s.props[i].on)
@@ -187,7 +188,7 @@ export function summarize(s:Studio,view=s){
   const x=s.compositionOffset[0],base=stageSize(s).dist
   return structuredClone({
     uiMode:s.pro?'pro':'novice',lightType:s.category,presetId:s.presetId,subjectSize:s.subjectSize,
-    subjectMode:s.subjectMode,posture:s.posture,
+    subjectMode:s.subjectMode,
     subjectYaw:s.rotation,subjectZ:s.subjectZ,customModel:!!s.assets,backdrop:s.backdrop,aspect:s.ratio,
     guide:s.guide,composition:x<-.02?'left':x>.02?'right':'center',compositionOffset:s.compositionOffset,
     cameraMain:s.swapped,pose:takingCamera(s).pose,focalLength:takingCamera(s).focalLength,camera:s.camera,
